@@ -21,7 +21,7 @@ private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDat
 
 data class UserPreferences(
     val themeMode: ThemeMode = ThemeMode.AUTO,
-    val selectedVoiceId: String = LessonCatalog.voiceProfiles.first().id,
+    val selectedVoiceId: String = com.example.data.LessonCatalog.initialVoiceProfiles.first().id,
     val hasCompletedVoiceComparison: Boolean = false,
     val biometricLockEnabled: Boolean = false,
     val remindersEnabled: Boolean = true,
@@ -54,7 +54,7 @@ class UserPreferencesStore(private val context: Context) {
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->
         UserPreferences(
             themeMode = ThemeMode.fromKey(prefs[Keys.THEME_MODE]),
-            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: LessonCatalog.voiceProfiles.first().id,
+            selectedVoiceId = prefs[Keys.SELECTED_VOICE_ID] ?: LessonCatalog.initialVoiceProfiles.first().id,
             hasCompletedVoiceComparison = prefs[Keys.VOICE_COMPARED] ?: false,
             biometricLockEnabled = prefs[Keys.BIOMETRIC_LOCK] ?: false,
             remindersEnabled = prefs[Keys.REMINDERS_ENABLED] ?: true,

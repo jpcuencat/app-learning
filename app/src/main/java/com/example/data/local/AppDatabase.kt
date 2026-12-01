@@ -56,12 +56,25 @@ interface LessonProgressDao {
 
     @Query("SELECT COUNT(*) FROM lesson_progress WHERE pendingRemoteSync = 1")
     fun observePendingSyncCount(): Flow<Int>
+
+    @Query("SELECT * FROM lesson_progress WHERE pendingRemoteSync = 1")
+    suspend fun getPendingProgress(): List<LessonProgressEntity>
+
+    /**
+     * Clears the pending flag only if the row was not modified after the snapshot was sent,
+     * so a newer local change made while the request was in flight is never lost.
+     */
+    @Query(
+        "UPDATE lesson_progress SET pendingRemoteSync = 0 " +
+            "WHERE lessonId = :lessonId AND lastUpdatedMillis = :syncedVersion"
+    )
+    suspend fun markSynced(lessonId: String, syncedVersion: Long)
 }
 
 @Database(
     entities = [LessonProgressEntity::class],
     version = 2,
-    exportSchema = false
+    exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun lessonProgressDao(): LessonProgressDao
@@ -77,7 +90,9 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "hablaya_local.db"
                 )
-                    .fallbackToDestructiveMigration(dropAllTables = true)
+                    // Only the legacy v1 schema (never exported) may be dropped. Any future version
+                    // bump must ship a Migration/AutoMigration so user progress is preserved.
+                    .fallbackToDestructiveMigrationFrom(dropAllTables = true, 1)
                     .build()
                     .also { instance = it }
             }

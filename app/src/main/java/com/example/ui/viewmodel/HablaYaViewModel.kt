@@ -2,6 +2,8 @@ package com.example.ui.viewmodel
 
 import android.app.Application
 import android.net.ConnectivityManager
+import android.net.Network
+import android.os.SystemClock
 import android.net.NetworkCapabilities
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -37,10 +39,12 @@ import com.example.speech.VoiceCoachController
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -129,13 +133,20 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     private val repository = HablaYaRepository(
         progressDao = AppDatabase.getInstance(application).lessonProgressDao(),
-        preferencesStore = UserPreferencesStore(application)
+        preferencesStore = UserPreferencesStore(application),
+        remoteSyncPort = com.example.data.remote.PostgresSyncPort()
     )
     private val aiTutor: OnlineTutorService = GeminiTutorService()
     private val voiceCoach = VoiceCoachController(application)
     private val dictationController = DictationController(application)
 
-    val allLessons: List<Lesson> = repository.lessons
+    val allLessons: StateFlow<List<Lesson>> = repository.catalogFlow
+        .map { it?.lessons ?: emptyList<Lesson>() }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(5_000),
+            initialValue = emptyList()
+        )
 
     val preferences: StateFlow<UserPreferences> = repository.preferencesFlow.stateIn(
         scope = viewModelScope,
@@ -168,26 +179,57 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     private val _blitzState = MutableStateFlow<BlitzGameState?>(null)
     val blitzState: StateFlow<BlitzGameState?> = _blitzState.asStateFlow()
 
-    private val _voiceComparisonState = MutableStateFlow(createShuffledVoiceComparison())
+    private val _voiceComparisonState = MutableStateFlow(createShuffledVoiceComparison(emptyList()))
     val voiceComparisonState: StateFlow<VoiceComparisonState> = _voiceComparisonState.asStateFlow()
+
+    private val _isSyncing = MutableStateFlow(false)
+    val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
     private val _isUnlocked = MutableStateFlow(true)
     val isUnlocked: StateFlow<Boolean> = _isUnlocked.asStateFlow()
 
-    private var hasEvaluatedInitialLock = false
+    /** False until the persisted biometric setting has been read; UI hides content until then. */
+    private val _isLockResolved = MutableStateFlow(false)
+    val isLockResolved: StateFlow<Boolean> = _isLockResolved.asStateFlow()
+
+    private var backgroundedAtMillis: Long? = null
     private var blitzTimerJob: Job? = null
+    private var tutorJob: Job? = null
+    private var completionJob: Job? = null
+    private var syncJob: Job? = null
+
+    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
+        override fun onAvailable(network: Network) {
+            requestSync()
+        }
+    }
 
     init {
         ReviewReminderScheduler.ensureChannel(application)
         viewModelScope.launch {
-            preferences.collectLatest { prefs ->
-                if (!hasEvaluatedInitialLock) {
-                    hasEvaluatedInitialLock = true
-                    if (prefs.biometricLockEnabled) {
-                        _isUnlocked.value = false
-                    }
+            _isSyncing.value = true
+            repository.refreshCatalog()
+            _isSyncing.value = false
+            requestSync()
+            // Initialize voice comparison once catalog is loaded
+            repository.catalogFlow.collectLatest { catalog ->
+                if (catalog != null && _voiceComparisonState.value.samples.isEmpty()) {
+                    _voiceComparisonState.value = createShuffledVoiceComparison(catalog.voices)
                 }
             }
+        }
+        viewModelScope.launch {
+            // Read the persisted value directly: `preferences` starts with defaults
+            // (lock disabled), which previously made the lock never engage.
+            val prefs = repository.preferencesFlow.first()
+            if (prefs.biometricLockEnabled) {
+                _isUnlocked.value = false
+            }
+            _isLockResolved.value = true
+        }
+        runCatching {
+            application.getSystemService(ConnectivityManager::class.java)
+                ?.registerDefaultNetworkCallback(networkCallback)
         }
         viewModelScope.launch {
             dictationController.state.collectLatest { dState ->
@@ -227,6 +269,34 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         _isUnlocked.value = true
     }
 
+    /** Called when the activity stops (app sent to background or another app on top). */
+    fun onAppBackgrounded() {
+        backgroundedAtMillis = SystemClock.elapsedRealtime()
+    }
+
+    /**
+     * Re-locks after a real absence. A short grace period avoids re-prompting when the user
+     * briefly leaves for the system speech dialog, a permission prompt, or a notification.
+     */
+    fun onAppForegrounded() {
+        val since = backgroundedAtMillis ?: return
+        backgroundedAtMillis = null
+        if (!_isUnlocked.value) return
+        val awayMillis = SystemClock.elapsedRealtime() - since
+        if (awayMillis < RELOCK_GRACE_MILLIS) return
+        viewModelScope.launch {
+            if (repository.preferencesFlow.first().biometricLockEnabled) {
+                _isUnlocked.value = false
+            }
+        }
+    }
+
+    /** Best-effort push of pending progress; failures stay queued in Room for the next try. */
+    fun requestSync() {
+        if (syncJob?.isActive == true) return
+        syncJob = viewModelScope.launch { repository.flushPendingSync() }
+    }
+
     fun selectLevel(level: CefrLevel) {
         _selectedLevel.value = level
     }
@@ -239,8 +309,13 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
     }.getOrDefault(false)
 
-    fun currentVoiceProfile(): VoiceProfile =
-        LessonCatalog.findVoiceProfile(preferences.value.selectedVoiceId)
+    fun currentVoiceProfile(): VoiceProfile {
+        val currentCatalog = repository.catalogFlow.value
+        val profiles = currentCatalog?.voices ?: emptyList()
+        return profiles.find { it.id == preferences.value.selectedVoiceId } 
+            ?: profiles.firstOrNull() 
+            ?: LessonCatalog.initialVoiceProfiles.first()
+    }
 
     fun startSession(
         lessonId: String,
@@ -248,7 +323,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         resumeSavedTurn: Boolean
     ) {
         closeBlitz()
-        val lesson = LessonCatalog.findLesson(lessonId) ?: return
+        val lesson = repository.catalogFlow.value?.lessons?.find { it.id == lessonId } ?: return
         val progress = progressMap.value[lessonId]
         val variant = if (mode == SessionMode.PRACTICE) lesson.practice else lesson.review
         val savedIndex = when (mode) {
@@ -514,7 +589,9 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     private fun consultAiTutor(session: PracticeSessionState, answerText: String) {
-        viewModelScope.launch {
+        // Ignore repeated taps while a tutor request is already running.
+        if (tutorJob?.isActive == true) return
+        tutorJob = viewModelScope.launch {
             if (!isDeviceOnline()) {
                 applyEvaluationFeedback(
                     TurnFeedback(
@@ -544,6 +621,14 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
                 turn = session.currentTurn,
                 userAnswer = answerText
             )
+
+            // Discard a late answer if the user moved to another turn or closed the session.
+            val stillSameTurn = _sessionState.value?.let {
+                it.lesson.id == session.lesson.id &&
+                    it.mode == session.mode &&
+                    it.turnIndex == session.turnIndex
+            } == true
+            if (!stillSameTurn) return@launch
 
             aiResult.fold(
                 onSuccess = { feedback -> applyEvaluationFeedback(feedback) },
@@ -577,6 +662,9 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     fun advanceTurnOrFinish() {
         val session = _sessionState.value ?: return
+        // Guard against double taps on the last turn completing the session (and XP) twice.
+        if (session.completionResult != null || completionJob?.isActive == true) return
+        tutorJob?.cancel()
         voiceCoach.stop()
         dictationController.clearTranscript()
 
@@ -604,6 +692,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
             )
             viewModelScope.launch {
                 repository.saveTurnProgress(session.lesson.id, session.mode, nextIdx)
+                requestSync()
             }
             if (voiceCoach.state.value.isReady) {
                 voiceCoach.speak(
@@ -616,15 +705,17 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         } else {
             val earnedStars = session.calculateStars()
             val totalSessionXp = session.sessionXp.coerceAtLeast(25) + earnedStars * 10
-            viewModelScope.launch {
+            completionJob = viewModelScope.launch {
                 val result = repository.completeSession(
                     lessonId = session.lesson.id,
                     mode = session.mode,
                     xpEarned = totalSessionXp,
                     starsEarned = earnedStars,
-                    maxCombo = session.maxCombo
+                    maxCombo = session.maxCombo,
+                    fallbackLesson = session.lesson
                 )
                 _sessionState.update { it?.copy(completionResult = result) }
+                requestSync()
 
                 val prefs = preferences.value
                 if (prefs.remindersEnabled) {
@@ -641,6 +732,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     }
 
     fun closeSession() {
+        tutorJob?.cancel()
         voiceCoach.stop()
         dictationController.destroyRecognizer()
         _sessionState.value = null
@@ -651,7 +743,10 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     fun startBlitzGame() {
         closeSession()
         blitzTimerJob?.cancel()
-        val deck = LessonCatalog.buildBlitzDeck()
+        
+        val lessons = repository.catalogFlow.value?.lessons ?: emptyList()
+        val deck = buildBlitzDeckFromLessons(lessons)
+        
         _blitzState.value = BlitzGameState(
             deck = deck,
             currentIndex = 0,
@@ -812,7 +907,8 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     fun resetVoiceComparison() {
         voiceCoach.stop()
-        _voiceComparisonState.value = createShuffledVoiceComparison()
+        val voices = repository.catalogFlow.value?.voices ?: emptyList()
+        _voiceComparisonState.value = createShuffledVoiceComparison(voices)
     }
 
     fun playBlindVoiceSample(sample: BlindVoiceSample) {
@@ -873,14 +969,20 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     override fun onCleared() {
         super.onCleared()
+        runCatching {
+            getApplication<Application>().getSystemService(ConnectivityManager::class.java)
+                ?.unregisterNetworkCallback(networkCallback)
+        }
         blitzTimerJob?.cancel()
         voiceCoach.shutdown()
         dictationController.destroyRecognizer()
     }
 
     companion object {
+        private const val RELOCK_GRACE_MILLIS = 30_000L
+
         fun createShuffledVoiceComparison(
-            profiles: List<VoiceProfile> = LessonCatalog.voiceProfiles
+            profiles: List<VoiceProfile>
         ): VoiceComparisonState {
             val labels = listOf("Voz A", "Voz B", "Voz C")
             val shuffled = profiles.shuffled()
@@ -891,6 +993,36 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
                 )
             }
             return VoiceComparisonState(samples = samples)
+        }
+
+        fun buildBlitzDeckFromLessons(lessons: List<Lesson>): List<BlitzRoundItem> {
+            val raw = lessons.flatMap { it.practice.turns + it.review.turns }
+            
+            return raw.map { turn ->
+                // Generate some distractors based on other turns if possible
+                val distractors = raw.filter { it.id != turn.id }
+                    .shuffled()
+                    .take(2)
+                    .map { it.modelExampleEn }
+                
+                // Fallback distractors if catalog is too small
+                val finalDistractors = if (distractors.size < 2) {
+                    listOf("I am not sure.", "Could you repeat that?")
+                } else {
+                    distractors
+                }
+
+                BlitzRoundItem(
+                    id = "blitz_${turn.id}",
+                    partnerRoleEs = turn.partnerRoleEs,
+                    partnerLineEn = turn.partnerLineEn,
+                    taskInstructionEs = turn.taskInstructionEs,
+                    correctOptionEn = turn.modelExampleEn,
+                    optionsEn = (listOf(turn.modelExampleEn) + finalDistractors).shuffled(),
+                    turnForFreeEvaluation = turn,
+                    explanationEs = turn.defaultSuccessExplanationEs
+                )
+            }.shuffled()
         }
     }
 }

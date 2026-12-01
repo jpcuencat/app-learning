@@ -36,6 +36,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.fragment.app.FragmentActivity
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ai.configureAppCheck
@@ -77,6 +79,8 @@ class MainActivity : FragmentActivity() {
             val viewModel: HablaYaViewModel = viewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
+            val allLessons by viewModel.allLessons.collectAsStateWithLifecycle()
+            val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
             val selectedLevel by viewModel.selectedLevel.collectAsStateWithLifecycle()
             val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
             val blitzState by viewModel.blitzState.collectAsStateWithLifecycle()
@@ -85,6 +89,10 @@ class MainActivity : FragmentActivity() {
             val voiceComparisonState by viewModel.voiceComparisonState.collectAsStateWithLifecycle()
             val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
             val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
+            val isLockResolved by viewModel.isLockResolved.collectAsStateWithLifecycle()
+
+            LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onAppBackgrounded() }
+            LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForegrounded() }
 
             var biometricError by remember { mutableStateOf<String?>(null) }
 
@@ -99,8 +107,8 @@ class MainActivity : FragmentActivity() {
                 )
             }
 
-            LaunchedEffect(isUnlocked) {
-                if (!isUnlocked) {
+            LaunchedEffect(isUnlocked, isLockResolved) {
+                if (isLockResolved && !isUnlocked) {
                     triggerBiometricPrompt()
                 }
             }
@@ -110,7 +118,10 @@ class MainActivity : FragmentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    if (!isUnlocked) {
+                    if (!isLockResolved) {
+                        // Persisted lock setting not read yet: show only the background so
+                        // protected content never flashes before the lock engages.
+                    } else if (!isUnlocked) {
                         BiometricLockOverlay(
                             errorMessage = biometricError,
                             onRequestAuth = triggerBiometricPrompt
@@ -184,6 +195,8 @@ class MainActivity : FragmentActivity() {
                             else -> {
                                 MainTabbedShell(
                                     viewModel = viewModel,
+                                    allLessons = allLessons,
+                                    isSyncing = isSyncing,
                                     preferences = preferences,
                                     progressMap = progressMap,
                                     selectedLevel = selectedLevel,
@@ -203,6 +216,8 @@ class MainActivity : FragmentActivity() {
 @Composable
 private fun MainTabbedShell(
     viewModel: HablaYaViewModel,
+    allLessons: List<com.example.model.Lesson>,
+    isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
     progressMap: Map<String, com.example.model.LessonProgressSummary>,
     selectedLevel: com.example.model.CefrLevel,
@@ -246,6 +261,8 @@ private fun MainTabbedShell(
                 TabContentHost(
                     currentTab = currentTab,
                     viewModel = viewModel,
+                    allLessons = allLessons,
+                    isSyncing = isSyncing,
                     preferences = preferences,
                     progressMap = progressMap,
                     selectedLevel = selectedLevel,
@@ -294,6 +311,8 @@ private fun MainTabbedShell(
                 TabContentHost(
                     currentTab = currentTab,
                     viewModel = viewModel,
+                    allLessons = allLessons,
+                    isSyncing = isSyncing,
                     preferences = preferences,
                     progressMap = progressMap,
                     selectedLevel = selectedLevel,
@@ -319,6 +338,8 @@ private fun MainTabbedShell(
 private fun TabContentHost(
     currentTab: TopDestination,
     viewModel: HablaYaViewModel,
+    allLessons: List<com.example.model.Lesson>,
+    isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
     progressMap: Map<String, com.example.model.LessonProgressSummary>,
     selectedLevel: com.example.model.CefrLevel,
@@ -331,7 +352,8 @@ private fun TabContentHost(
 ) {
     when (currentTab) {
         TopDestination.HOME -> HomeScreen(
-            lessons = viewModel.allLessons,
+            lessons = allLessons,
+            isSyncing = isSyncing,
             selectedLevel = selectedLevel,
             progressMap = progressMap,
             preferences = preferences,

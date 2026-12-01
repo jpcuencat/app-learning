@@ -80,7 +80,7 @@ class VoiceCoachController(context: Context) {
 
     fun speak(
         textEn: String,
-        voiceProfile: VoiceProfile = LessonCatalog.voiceProfiles.first(),
+        voiceProfile: VoiceProfile = LessonCatalog.initialVoiceProfiles.first(),
         slow: Boolean = false,
         tag: String = "turn_prompt"
     ) {
@@ -141,7 +141,7 @@ class VoiceCoachController(context: Context) {
         if (countryMatch != null) return countryMatch
 
         // 3. Deterministic spread across installed English voices so A/B/C sound distinct
-        val profileIndex = LessonCatalog.voiceProfiles.indexOfFirst { it.id == profile.id }.coerceAtLeast(0)
+        val profileIndex = LessonCatalog.initialVoiceProfiles.indexOfFirst { it.id == profile.id }.coerceAtLeast(0)
         return availableVoices[profileIndex % availableVoices.size]
     }
 

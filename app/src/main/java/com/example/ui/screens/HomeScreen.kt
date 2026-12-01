@@ -7,6 +7,16 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -39,6 +49,7 @@ import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.CloudSync
 import androidx.compose.material.icons.filled.EmojiEvents
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.LocalFireDepartment
@@ -110,6 +121,7 @@ import com.example.ui.theme.LocalSemanticColors
 @Composable
 fun HomeScreen(
     lessons: List<Lesson>,
+    isSyncing: Boolean,
     selectedLevel: CefrLevel,
     progressMap: Map<String, LessonProgressSummary>,
     preferences: UserPreferences,
@@ -131,7 +143,7 @@ fun HomeScreen(
     val playerRank = remember(preferences.totalXp) {
         PlayerRank.fromTotalXp(preferences.totalXp)
     }
-    val allCards = LessonCatalog.pocketPhraseCards
+    val allCards = LessonCatalog.initialPocketPhraseCards
     val unlockedCount = preferences.unlockedPhraseIds.size
 
     // Determine which mission stop is the "next active" stop on the map
@@ -141,11 +153,12 @@ fun HomeScreen(
             ?: levelLessons.firstOrNull()?.id
     }
 
-    BoxWithConstraints(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.background)
-    ) {
+    Box(modifier = modifier.fillMaxSize()) {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(MaterialTheme.colorScheme.background)
+        ) {
         val isExpanded = maxWidth >= 760.dp
         val selectedDetailLesson = remember(inspectedLessonId, levelLessons, isExpanded) {
             lessons.firstOrNull { it.id == inspectedLessonId }
@@ -264,7 +277,7 @@ fun HomeScreen(
                 onDismissRequest = { showPhraseDeckSheet = false },
                 sheetState = deckSheetState,
                 containerColor = MaterialTheme.colorScheme.surface,
-                shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)
             ) {
                 PocketPhraseDeckSheet(
                     allCards = allCards,
@@ -274,6 +287,55 @@ fun HomeScreen(
             }
         }
     }
+
+    // Cool Syncing Indicator Pill
+    AnimatedVisibility(
+        visible = isSyncing,
+        modifier = Modifier
+            .padding(top = 24.dp)
+            .fillMaxWidth(),
+        enter = slideInVertically(initialOffsetY = { -it }) + fadeIn(),
+        exit = slideOutVertically(targetOffsetY = { -it }) + fadeOut()
+    ) {
+        val infiniteTransition = rememberInfiniteTransition(label = "sync")
+        val glowAlpha by infiniteTransition.animateFloat(
+            initialValue = 0.2f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(700, easing = FastOutSlowInEasing),
+                repeatMode = androidx.compose.animation.core.RepeatMode.Reverse
+            ),
+            label = "glow"
+        )
+
+        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.TopCenter) {
+            Surface(
+                shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp),
+                color = Color(0xFF07131A), // Dark NYC theme color
+                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFF63E6BE).copy(alpha = glowAlpha)),
+                shadowElevation = 8.dp
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    androidx.compose.material3.Icon(
+                        imageVector = Icons.Default.CloudSync,
+                        contentDescription = "Sincronizando",
+                        tint = Color(0xFF63E6BE),
+                        modifier = Modifier.size(20.dp)
+                    )
+                    Text(
+                        text = "Sincronizando misiones...",
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White
+                    )
+                }
+            }
+        }
+    }
+}
 }
 
 @Composable

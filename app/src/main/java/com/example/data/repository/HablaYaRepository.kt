@@ -13,15 +13,24 @@ import com.example.model.SessionMode
 import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 interface RemoteSyncPort {
     val isRemoteConnected: Boolean
-    suspend fun queueProgressSnapshot(progress: LessonProgressSummary)
+
+    /** Sends a progress snapshot. Returns true only when the server acknowledged it. */
+    suspend fun pushProgress(progress: LessonProgressSummary): Boolean
+    suspend fun getCatalog(): com.example.data.remote.CatalogResponse?
+    suspend fun seedCatalog(catalog: com.example.data.remote.CatalogResponse)
 }
 
 class LocalFirstSyncPort : RemoteSyncPort {
     override val isRemoteConnected: Boolean = false
-    override suspend fun queueProgressSnapshot(progress: LessonProgressSummary) = Unit
+    // Nothing to sync against: report failure so rows stay pending until a real port exists.
+    override suspend fun pushProgress(progress: LessonProgressSummary): Boolean = false
+    override suspend fun getCatalog(): com.example.data.remote.CatalogResponse? = null
+    override suspend fun seedCatalog(catalog: com.example.data.remote.CatalogResponse) = Unit
 }
 
 data class CompletionResult(
@@ -42,7 +51,34 @@ class HablaYaRepository(
     private val preferencesStore: UserPreferencesStore,
     private val remoteSyncPort: RemoteSyncPort = LocalFirstSyncPort()
 ) {
-    val lessons: List<Lesson> = LessonCatalog.lessons
+    /** Serializes read-modify-write cycles on lesson progress (e.g. rapid double taps). */
+    private val progressMutex = Mutex()
+
+    /** Prevents overlapping flushes from sending the same pending rows twice. */
+    private val syncMutex = Mutex()
+
+    val catalogFlow = kotlinx.coroutines.flow.MutableStateFlow<com.example.data.remote.CatalogResponse?>(
+        com.example.data.remote.CatalogResponse(
+            lessons = com.example.data.LessonCatalog.initialLessons,
+            voices = com.example.data.LessonCatalog.initialVoiceProfiles,
+            phrases = com.example.data.LessonCatalog.initialPocketPhraseCards
+        )
+    )
+
+    suspend fun refreshCatalog() {
+        val remoteCatalog = remoteSyncPort.getCatalog()
+        if (remoteCatalog != null && remoteCatalog.lessons.isNotEmpty()) {
+            catalogFlow.value = remoteCatalog
+        } else {
+            val initial = com.example.data.remote.CatalogResponse(
+                lessons = com.example.data.LessonCatalog.initialLessons,
+                voices = com.example.data.LessonCatalog.initialVoiceProfiles,
+                phrases = com.example.data.LessonCatalog.initialPocketPhraseCards
+            )
+            remoteSyncPort.seedCatalog(initial)
+            catalogFlow.value = initial
+        }
+    }
 
     val preferencesFlow: Flow<UserPreferences> = preferencesStore.preferencesFlow
 
@@ -57,7 +93,7 @@ class HablaYaRepository(
         lessonId: String,
         mode: SessionMode,
         nextTurnIndex: Int
-    ) {
+    ) = progressMutex.withLock {
         val current = progressDao.getProgressById(lessonId) ?: LessonProgressEntity(lessonId = lessonId)
         val updated = when (mode) {
             SessionMode.PRACTICE -> current.copy(
@@ -72,7 +108,27 @@ class HablaYaRepository(
             )
         }
         progressDao.upsertProgress(updated)
-        remoteSyncPort.queueProgressSnapshot(updated.toDomain())
+    }
+
+    /**
+     * Pushes every row still marked as pending to the remote port. Rows are only marked as
+     * synced after the server acknowledges them, so failed attempts are retried on the next
+     * flush (app start, network regained, or after the next local change).
+     *
+     * @return number of rows confirmed by the server in this flush.
+     */
+    suspend fun flushPendingSync(): Int = syncMutex.withLock {
+        var confirmed = 0
+        for (entity in progressDao.getPendingProgress()) {
+            if (remoteSyncPort.pushProgress(entity.toDomain())) {
+                progressDao.markSynced(entity.lessonId, entity.lastUpdatedMillis)
+                confirmed++
+            } else {
+                // Server unreachable or rejecting: stop early and retry later.
+                break
+            }
+        }
+        confirmed
     }
 
     suspend fun completeSession(
@@ -81,9 +137,13 @@ class HablaYaRepository(
         xpEarned: Int,
         starsEarned: Int,
         maxCombo: Int,
-        todayEpochDay: Long = SpacedRepetitionScheduler.currentEpochDay()
-    ): CompletionResult {
-        val lesson = LessonCatalog.findLesson(lessonId)
+        todayEpochDay: Long = SpacedRepetitionScheduler.currentEpochDay(),
+        fallbackLesson: Lesson? = null
+    ): CompletionResult = progressMutex.withLock {
+        // The catalog may have been replaced by a remote one mid-session; fall back to the
+        // lesson the session started with instead of crashing.
+        val lesson = catalogFlow.value?.lessons?.find { it.id == lessonId }
+            ?: fallbackLesson
             ?: error("Lesson not found: $lessonId")
         val current = progressDao.getProgressById(lessonId) ?: LessonProgressEntity(lessonId = lessonId)
 
@@ -123,9 +183,8 @@ class HablaYaRepository(
         }
 
         progressDao.upsertProgress(updated)
-        remoteSyncPort.queueProgressSnapshot(updated.toDomain())
 
-        val card = LessonCatalog.pocketPhraseCards.firstOrNull { it.lessonId == lessonId }
+        val card = catalogFlow.value?.phrases?.firstOrNull { it.lessonId == lessonId }
         preferencesStore.recordGameRewards(
             xpEarned = xpEarned,
             todayEpochDay = todayEpochDay,
@@ -134,7 +193,7 @@ class HablaYaRepository(
 
         val variant = if (mode == SessionMode.PRACTICE) lesson.practice else lesson.review
         val nextDay = updated.nextReviewEpochDay ?: (todayEpochDay + 1L)
-        return CompletionResult(
+        CompletionResult(
             lesson = lesson,
             mode = mode,
             skillPracticedEs = variant.skillSummaryEs,

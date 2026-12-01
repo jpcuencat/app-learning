@@ -13,7 +13,7 @@ import java.util.Locale
 
 object LessonCatalog {
 
-    val voiceProfiles: List<VoiceProfile> = listOf(
+    val initialVoiceProfiles: List<VoiceProfile> = listOf(
         VoiceProfile(
             id = "clara_us",
             realName = "Clara · EE. UU. Natural",
@@ -51,7 +51,7 @@ object LessonCatalog {
     const val VOICE_COMPARISON_SAMPLE_ES =
         "¡Hola! ¿Me podría dar un café mediano para llevar, por favor?"
 
-    val lessons: List<Lesson> = listOf(
+    val initialLessons: List<Lesson> = listOf(
         // 1. A1 · Pedir en una cafetería (SoHo, NYC)
         Lesson(
             id = "cafe_order",
@@ -988,7 +988,7 @@ object LessonCatalog {
         )
     )
 
-    val pocketPhraseCards: List<PocketPhraseCard> = lessons.map { lesson ->
+    val initialPocketPhraseCards: List<PocketPhraseCard> = initialLessons.map { lesson ->
         PocketPhraseCard(
             id = "card_${lesson.id}",
             lessonId = lesson.id,
@@ -1080,13 +1080,13 @@ object LessonCatalog {
     }
 
     private fun findTurn(turnId: String): ConversationTurn? {
-        return lessons
+        return initialLessons
             .flatMap { it.practice.turns + it.review.turns }
             .firstOrNull { it.id == turnId }
     }
 
-    fun findLesson(lessonId: String): Lesson? = lessons.firstOrNull { it.id == lessonId }
+    fun findLesson(lessonId: String): Lesson? = initialLessons.firstOrNull { it.id == lessonId }
 
     fun findVoiceProfile(voiceId: String): VoiceProfile =
-        voiceProfiles.firstOrNull { it.id == voiceId } ?: voiceProfiles.first()
+        initialVoiceProfiles.firstOrNull { it.id == voiceId } ?: initialVoiceProfiles.first()
 }

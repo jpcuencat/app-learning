@@ -100,12 +100,12 @@ class HablaYaDomainUnitTest {
 
     @Test
     fun `voice comparison creates three blind A B C samples initially hidden`() {
-        val state = HablaYaViewModel.createShuffledVoiceComparison()
+        val state = HablaYaViewModel.createShuffledVoiceComparison(LessonCatalog.initialVoiceProfiles)
 
         assertEquals(3, state.samples.size)
         assertEquals(listOf("Voz A", "Voz B", "Voz C"), state.samples.map { it.blindLabel })
         assertEquals(
-            LessonCatalog.voiceProfiles.map { it.id }.toSet(),
+            LessonCatalog.initialVoiceProfiles.map { it.id }.toSet(),
             state.samples.map { it.profile.id }.toSet()
         )
         assertFalse(state.isRevealed)
@@ -113,14 +113,14 @@ class HablaYaDomainUnitTest {
 
     @Test
     fun `catalog supports scalable CEFR levels from A1 to B1 with boss missions`() {
-        val levelsPresent = LessonCatalog.lessons.map { it.level }.toSet()
+        val levelsPresent = LessonCatalog.initialLessons.map { it.level }.toSet()
         assertTrue(CefrLevel.A1 in levelsPresent)
         assertTrue(CefrLevel.A2 in levelsPresent)
         assertTrue(CefrLevel.B1 in levelsPresent)
 
-        val bosses = LessonCatalog.lessons.filter { it.isBossMission }
+        val bosses = LessonCatalog.initialLessons.filter { it.isBossMission }
         assertEquals(3, bosses.size)
-        assertEquals(LessonCatalog.lessons.size, LessonCatalog.pocketPhraseCards.size)
+        assertEquals(LessonCatalog.initialLessons.size, LessonCatalog.initialPocketPhraseCards.size)
     }
 
     @Test
@@ -146,7 +146,7 @@ class HablaYaDomainUnitTest {
 
     @Test
     fun `every lesson variant has NYC location time live reactions and starter sparks`() {
-        LessonCatalog.lessons.forEach { lesson ->
+        LessonCatalog.initialLessons.forEach { lesson ->
             listOf(lesson.practice, lesson.review).forEach { variant ->
                 assertTrue(
                     "Missing NYC location for ${variant.titleEs}",

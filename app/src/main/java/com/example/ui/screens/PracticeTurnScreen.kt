@@ -207,11 +207,9 @@ fun PracticeTurnScreen(
         ambiencePlayer.setPausedForMicrophone(dictationState.isListening)
     }
 
-    // Auto-dismiss authentic MTA NYC arrival card after 1.6s
+    // Display the authentic MTA NYC arrival card until the user taps to dismiss
     LaunchedEffect(session.lesson.id, session.mode) {
         showArrivalSplash = true
-        delay(1_600L)
-        showArrivalSplash = false
     }
 
     // Typewriter reveal for the live NYC character's dialogue on each turn

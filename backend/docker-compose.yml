@@ -1,0 +1,24 @@
+version: '3.8'
+services:
+  db:
+    image: postgres:15
+    environment:
+      POSTGRES_USER: habla_user
+      POSTGRES_PASSWORD: habla_password
+      POSTGRES_DB: habla_db
+    ports:
+      - "5450:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+
+  api:
+    build: .
+    ports:
+      - "8050:8000"
+    environment:
+      - DATABASE_URL=postgresql+asyncpg://habla_user:habla_password@db:5432/habla_db
+    depends_on:
+      - db
+
+volumes:
+  pgdata:
