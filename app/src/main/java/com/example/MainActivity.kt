@@ -60,7 +60,10 @@ import androidx.fragment.app.FragmentActivity
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import dagger.hilt.android.AndroidEntryPoint
+import com.example.ui.viewmodel.BlitzViewModel
+import com.example.ui.viewmodel.VoiceComparisonViewModel
 import com.example.ai.configureAppCheck
 import com.example.data.LessonCatalog
 import com.example.model.SessionMode
@@ -90,6 +93,7 @@ private enum class TopDestination(
     SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
 
+@AndroidEntryPoint
 class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -101,17 +105,19 @@ class MainActivity : FragmentActivity() {
         enableEdgeToEdge()
 
         setContent {
-            val viewModel: HablaYaViewModel = viewModel()
+            val viewModel: HablaYaViewModel = hiltViewModel()
+            val blitzViewModel: BlitzViewModel = hiltViewModel()
+            val voiceViewModel: VoiceComparisonViewModel = hiltViewModel()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
             val allLessons by viewModel.allLessons.collectAsStateWithLifecycle()
             val isSyncing by viewModel.isSyncing.collectAsStateWithLifecycle()
             val selectedLevel by viewModel.selectedLevel.collectAsStateWithLifecycle()
             val sessionState by viewModel.sessionState.collectAsStateWithLifecycle()
-            val blitzState by viewModel.blitzState.collectAsStateWithLifecycle()
+            val blitzState by blitzViewModel.blitzState.collectAsStateWithLifecycle()
             val speechState by viewModel.speechState.collectAsStateWithLifecycle()
             val dictationState by viewModel.dictationState.collectAsStateWithLifecycle()
-            val voiceComparisonState by viewModel.voiceComparisonState.collectAsStateWithLifecycle()
+            val voiceComparisonState by voiceViewModel.voiceComparisonState.collectAsStateWithLifecycle()
             val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
             val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
             val isLockResolved by viewModel.isLockResolved.collectAsStateWithLifecycle()
@@ -200,14 +206,14 @@ class MainActivity : FragmentActivity() {
                                     state = activeBlitz,
                                     bestScore = preferences.blitzBestScore,
                                     dictationState = dictationState,
-                                    onClose = { viewModel.closeBlitz() },
-                                    onPlayAgain = { viewModel.startBlitzGame() },
-                                    onPlayAudio = { viewModel.playCurrentBlitzAudio() },
-                                    onSelectOption = { viewModel.answerBlitzOption(it) },
-                                    onToggleFreeMode = { viewModel.toggleBlitzFreeInput(it) },
-                                    onUpdateFreeText = { viewModel.updateBlitzFreeText(it) },
-                                    onStartDictation = { viewModel.startBlitzDictation() },
-                                    onSubmitFreeAnswer = { viewModel.submitBlitzFreeAnswer() }
+                                    onClose = { blitzViewModel.closeBlitz() },
+                                    onPlayAgain = { blitzViewModel.startBlitzGame() },
+                                    onPlayAudio = { blitzViewModel.playCurrentBlitzAudio() },
+                                    onSelectOption = { blitzViewModel.answerBlitzOption(it) },
+                                    onToggleFreeMode = { blitzViewModel.toggleBlitzFreeInput(it) },
+                                    onUpdateFreeText = { blitzViewModel.updateBlitzFreeText(it) },
+                                    onStartDictation = { blitzViewModel.startBlitzDictation() },
+                                    onSubmitFreeAnswer = { blitzViewModel.submitBlitzFreeAnswer() }
                                 )
                             }
 
@@ -260,6 +266,8 @@ class MainActivity : FragmentActivity() {
                             else -> {
                                 MainTabbedShell(
                                     viewModel = viewModel,
+                                    blitzViewModel = blitzViewModel,
+                                    voiceViewModel = voiceViewModel,
                                     allLessons = allLessons,
                                     isSyncing = isSyncing,
                                     preferences = preferences,
@@ -330,6 +338,8 @@ private fun OfflineBanner(visible: Boolean, pendingSyncCount: Int) {
 @Composable
 private fun MainTabbedShell(
     viewModel: HablaYaViewModel,
+    blitzViewModel: BlitzViewModel,
+    voiceViewModel: VoiceComparisonViewModel,
     allLessons: List<com.example.model.Lesson>,
     isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
@@ -358,7 +368,7 @@ private fun MainTabbedShell(
                             selected = selected,
                             onClick = {
                                 if (dest == TopDestination.VOICES && currentTab != TopDestination.VOICES) {
-                                    viewModel.resetVoiceComparison()
+                                    voiceViewModel.resetVoiceComparison()
                                 }
                                 currentTab = dest
                             },
@@ -377,6 +387,8 @@ private fun MainTabbedShell(
                 TabContentHost(
                     currentTab = currentTab,
                     viewModel = viewModel,
+                    blitzViewModel = blitzViewModel,
+                    voiceViewModel = voiceViewModel,
                     allLessons = allLessons,
                     isSyncing = isSyncing,
                     preferences = preferences,
@@ -388,7 +400,7 @@ private fun MainTabbedShell(
                     pendingSyncCount = pendingSyncCount,
                     isOnline = isOnline,
                     onNavigateToVoices = {
-                        viewModel.resetVoiceComparison()
+                        voiceViewModel.resetVoiceComparison()
                         currentTab = TopDestination.VOICES
                     },
                     modifier = Modifier
@@ -408,7 +420,7 @@ private fun MainTabbedShell(
                                 selected = selected,
                                 onClick = {
                                     if (dest == TopDestination.VOICES && currentTab != TopDestination.VOICES) {
-                                        viewModel.resetVoiceComparison()
+                                        voiceViewModel.resetVoiceComparison()
                                     }
                                     currentTab = dest
                                 },
@@ -428,6 +440,8 @@ private fun MainTabbedShell(
                 TabContentHost(
                     currentTab = currentTab,
                     viewModel = viewModel,
+                    blitzViewModel = blitzViewModel,
+                    voiceViewModel = voiceViewModel,
                     allLessons = allLessons,
                     isSyncing = isSyncing,
                     preferences = preferences,
@@ -439,7 +453,7 @@ private fun MainTabbedShell(
                     pendingSyncCount = pendingSyncCount,
                     isOnline = isOnline,
                     onNavigateToVoices = {
-                        viewModel.resetVoiceComparison()
+                        voiceViewModel.resetVoiceComparison()
                         currentTab = TopDestination.VOICES
                     },
                     modifier = Modifier
@@ -456,6 +470,8 @@ private fun MainTabbedShell(
 private fun TabContentHost(
     currentTab: TopDestination,
     viewModel: HablaYaViewModel,
+    blitzViewModel: BlitzViewModel,
+    voiceViewModel: VoiceComparisonViewModel,
     allLessons: List<com.example.model.Lesson>,
     isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
@@ -499,7 +515,7 @@ private fun TabContentHost(
             isOnline = isOnline,
             onSelectLevel = { viewModel.selectLevel(it) },
             onOpenLesson = { id, mode, resume -> viewModel.startSession(id, mode, resume) },
-            onStartBlitz = { viewModel.startBlitzGame() },
+            onStartBlitz = { blitzViewModel.startBlitzGame() },
             onPlayPocketPhrase = { viewModel.playPocketPhrase(it) },
             onOpenVoiceComparison = onNavigateToVoices,
             modifier = tabModifier,
@@ -511,10 +527,10 @@ private fun TabContentHost(
             comparisonState = voiceComparisonState,
             speechState = speechState,
             activeDefaultVoiceId = preferences.selectedVoiceId,
-            onPlaySample = { viewModel.playBlindVoiceSample(it) },
+            onPlaySample = { voiceViewModel.playBlindVoiceSample(it) },
             onStopAudio = { viewModel.stopAudio() },
-            onChooseFavorite = { viewModel.chooseFavoriteVoice(it) },
-            onReshuffle = { viewModel.resetVoiceComparison() },
+            onChooseFavorite = { voiceViewModel.chooseFavoriteVoice(it) },
+            onReshuffle = { voiceViewModel.resetVoiceComparison() },
             modifier = tabModifier
         )
 

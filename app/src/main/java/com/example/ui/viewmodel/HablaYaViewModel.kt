@@ -1,18 +1,16 @@
 package com.example.ui.viewmodel
 
-import android.app.Application
-import android.net.ConnectivityManager
-import android.net.Network
+import android.content.Context
 import android.os.SystemClock
-import android.net.NetworkCapabilities
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import com.example.data.ConnectivityMonitor
+import dagger.hilt.android.lifecycle.HiltViewModel
+import dagger.hilt.android.qualifiers.ApplicationContext
+import javax.inject.Inject
 import androidx.lifecycle.viewModelScope
-import com.example.ai.GeminiTutorService
 import com.example.ai.OnlineTutorService
 import com.example.data.LessonCatalog
-import com.example.data.local.AppDatabase
 import com.example.data.local.UserPreferences
-import com.example.data.local.UserPreferencesStore
 import com.example.data.repository.CompletionResult
 import com.example.data.repository.HablaYaRepository
 import com.example.domain.LocalTurnEvaluator
@@ -100,50 +98,19 @@ data class PracticeSessionState(
     }
 }
 
-data class BlitzGameState(
-    val deck: List<BlitzRoundItem> = emptyList(),
-    val currentIndex: Int = 0,
-    val secondsLeft: Int = 60,
-    val heartsLeft: Int = 3,
-    val score: Int = 0,
-    val combo: Int = 0,
-    val maxCombo: Int = 0,
-    val answeredCorrectly: Int = 0,
-    val isFreeInputMode: Boolean = false,
-    val freeInputText: String = "",
-    val lastOutcomeCorrect: Boolean? = null,
-    val lastFeedbackEs: String? = null,
-    val timeBonusAwarded: Boolean = false,
-    val isFinished: Boolean = false,
-    val isNewRecord: Boolean = false,
-    val xpRewarded: Int = 0
-) {
-    val currentItem: BlitzRoundItem?
-        get() = if (deck.isEmpty()) null else deck[currentIndex % deck.size]
-}
-
-data class VoiceComparisonState(
-    val samples: List<BlindVoiceSample> = emptyList(),
-    val playedVoiceIds: Set<String> = emptySet(),
-    val selectedVoiceId: String? = null,
-    val isRevealed: Boolean = false
-)
-
-class HablaYaViewModel(application: Application) : AndroidViewModel(application) {
-
-    private val preferencesStore = UserPreferencesStore(application)
-    private val repository = HablaYaRepository(
-        progressDao = AppDatabase.getInstance(application).lessonProgressDao(),
-        preferencesStore = preferencesStore,
-        remoteSyncPort = com.example.data.remote.PostgresSyncPort(
-            baseUrl = com.example.BuildConfig.SYNC_BASE_URL,
-            apiKey = com.example.BuildConfig.SYNC_API_KEY,
-            credentialsProvider = { preferencesStore.getOrCreateInstallCredentials() }
-        )
-    )
-    private val aiTutor: OnlineTutorService = GeminiTutorService()
-    private val voiceCoach = VoiceCoachController(application)
-    private val dictationController = DictationController(application)
+/**
+ * App shell + practice session + settings. Blitz and voice comparison live in their own
+ * ViewModels; shared engines (repository, speech, connectivity) are injected by Hilt.
+ */
+@HiltViewModel
+class HablaYaViewModel @Inject constructor(
+    @ApplicationContext private val appContext: Context,
+    private val repository: HablaYaRepository,
+    private val aiTutor: OnlineTutorService,
+    private val voiceCoach: VoiceCoachController,
+    private val dictationController: DictationController,
+    private val connectivity: ConnectivityMonitor
+) : ViewModel() {
 
     val allLessons: StateFlow<List<Lesson>> = repository.catalogFlow
         .map { it?.lessons ?: emptyList<Lesson>() }
@@ -155,7 +122,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     val preferences: StateFlow<UserPreferences> = repository.preferencesFlow.stateIn(
         scope = viewModelScope,
-        started = SharingStarted.WhileSubscribed(5_000),
+        started = SharingStarted.Eagerly,
         initialValue = UserPreferences()
     )
 
@@ -181,12 +148,6 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     private val _sessionState = MutableStateFlow<PracticeSessionState?>(null)
     val sessionState: StateFlow<PracticeSessionState?> = _sessionState.asStateFlow()
 
-    private val _blitzState = MutableStateFlow<BlitzGameState?>(null)
-    val blitzState: StateFlow<BlitzGameState?> = _blitzState.asStateFlow()
-
-    private val _voiceComparisonState = MutableStateFlow(createShuffledVoiceComparison(emptyList()))
-    val voiceComparisonState: StateFlow<VoiceComparisonState> = _voiceComparisonState.asStateFlow()
-
     private val _isSyncing = MutableStateFlow(false)
     val isSyncing: StateFlow<Boolean> = _isSyncing.asStateFlow()
 
@@ -209,43 +170,19 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     val showOnboarding: StateFlow<Boolean> = _showOnboarding.asStateFlow()
 
     private var backgroundedAtMillis: Long? = null
-    private var blitzTimerJob: Job? = null
     private var tutorJob: Job? = null
     private var completionJob: Job? = null
     private var syncJob: Job? = null
 
-    private val _isOnline = MutableStateFlow(isDeviceOnline())
     /** Reactive connectivity for the UI (offline banner, tutor availability). */
-    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
-
-    private val networkCallback = object : ConnectivityManager.NetworkCallback() {
-        override fun onAvailable(network: Network) {
-            _isOnline.value = true
-            requestSync()
-        }
-
-        override fun onLost(network: Network) {
-            _isOnline.value = isDeviceOnline()
-        }
-
-        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
-            _isOnline.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-        }
-    }
+    val isOnline: StateFlow<Boolean> = connectivity.isOnline
 
     init {
-        ReviewReminderScheduler.ensureChannel(application)
         viewModelScope.launch {
             _isSyncing.value = true
             repository.refreshCatalog()
             _isSyncing.value = false
             requestSync()
-            // Initialize voice comparison once catalog is loaded
-            repository.catalogFlow.collectLatest { catalog ->
-                if (catalog != null && _voiceComparisonState.value.samples.isEmpty()) {
-                    _voiceComparisonState.value = createShuffledVoiceComparison(catalog.voices)
-                }
-            }
         }
         viewModelScope.launch {
             // Read the persisted value directly: `preferences` starts with defaults
@@ -257,9 +194,9 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
             _showOnboarding.value = !prefs.onboardingCompleted
             _isLockResolved.value = true
         }
-        runCatching {
-            application.getSystemService(ConnectivityManager::class.java)
-                ?.registerDefaultNetworkCallback(networkCallback)
+        viewModelScope.launch {
+            // Push pending progress whenever connectivity comes back.
+            connectivity.isOnline.collect { online -> if (online) requestSync() }
         }
         viewModelScope.launch {
             dictationController.state.collectLatest { dState ->
@@ -281,13 +218,6 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
                             )
                         } else {
                             session
-                        }
-                    }
-                    _blitzState.update { blitz ->
-                        if (blitz != null && blitz.isFreeInputMode && !blitz.isFinished) {
-                            blitz.copy(freeInputText = dState.finalTranscript)
-                        } else {
-                            blitz
                         }
                     }
                 }
@@ -345,28 +275,15 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         _selectedLevel.value = level
     }
 
-    fun isDeviceOnline(): Boolean = runCatching {
-        val cm = getApplication<Application>().getSystemService(ConnectivityManager::class.java)
-            ?: return false
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-    }.getOrDefault(false)
+    fun isDeviceOnline(): Boolean = connectivity.isOnlineNow()
 
-    fun currentVoiceProfile(): VoiceProfile {
-        val currentCatalog = repository.catalogFlow.value
-        val profiles = currentCatalog?.voices ?: emptyList()
-        return profiles.find { it.id == preferences.value.selectedVoiceId } 
-            ?: profiles.firstOrNull() 
-            ?: LessonCatalog.initialVoiceProfiles.first()
-    }
+    fun currentVoiceProfile(): VoiceProfile = repository.voiceProfile(preferences.value.selectedVoiceId)
 
     fun startSession(
         lessonId: String,
         mode: SessionMode,
         resumeSavedTurn: Boolean
     ) {
-        closeBlitz()
         val lesson = repository.catalogFlow.value?.lessons?.find { it.id == lessonId } ?: return
         val progress = progressMap.value[lessonId]
         val variant = if (mode == SessionMode.PRACTICE) lesson.practice else lesson.review
@@ -767,7 +684,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
                 val prefs = preferences.value
                 if (prefs.remindersEnabled) {
                     ReviewReminderScheduler.scheduleReviewReminder(
-                        context = getApplication(),
+                        context = appContext,
                         lessonTitleEs = result.lesson.titleEs,
                         variantTitleEs = result.lesson.review.titleEs,
                         targetEpochDay = result.nextReviewEpochDay,
@@ -785,204 +702,6 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         _sessionState.value = null
     }
 
-    // --- Mini-Game: Reto Relámpago (60s Arcade Blitz) ---
-
-    fun startBlitzGame() {
-        closeSession()
-        blitzTimerJob?.cancel()
-        
-        val lessons = repository.catalogFlow.value?.lessons ?: emptyList()
-        val deck = buildBlitzDeckFromLessons(lessons)
-        
-        _blitzState.value = BlitzGameState(
-            deck = deck,
-            currentIndex = 0,
-            secondsLeft = 60,
-            heartsLeft = 3,
-            score = 0,
-            combo = 0,
-            maxCombo = 0
-        )
-
-        deck.firstOrNull()?.let { first ->
-            voiceCoach.speak(
-                textEn = first.partnerLineEn,
-                voiceProfile = currentVoiceProfile(),
-                slow = false,
-                tag = "blitz_prompt"
-            )
-        }
-
-        blitzTimerJob = viewModelScope.launch {
-            while (true) {
-                delay(1_000L)
-                val current = _blitzState.value ?: break
-                if (current.isFinished) break
-                val nextSec = (current.secondsLeft - 1).coerceAtLeast(0)
-                if (nextSec == 0) {
-                    finishBlitz(current.copy(secondsLeft = 0))
-                    break
-                } else {
-                    _blitzState.value = current.copy(secondsLeft = nextSec, timeBonusAwarded = false)
-                }
-            }
-        }
-    }
-
-    fun playCurrentBlitzAudio() {
-        val item = _blitzState.value?.currentItem ?: return
-        voiceCoach.speak(
-            textEn = item.partnerLineEn,
-            voiceProfile = currentVoiceProfile(),
-            slow = false,
-            tag = "blitz_prompt"
-        )
-    }
-
-    fun toggleBlitzFreeInput(enabled: Boolean) {
-        dictationController.stopListening()
-        _blitzState.update { it?.copy(isFreeInputMode = enabled, freeInputText = "") }
-    }
-
-    fun updateBlitzFreeText(text: String) {
-        _blitzState.update { it?.copy(freeInputText = text) }
-    }
-
-    fun startBlitzDictation() {
-        voiceCoach.stop()
-        dictationController.startListening(preferOffline = !isDeviceOnline())
-    }
-
-    fun answerBlitzOption(selectedOptionEn: String) {
-        val state = _blitzState.value ?: return
-        if (state.isFinished) return
-        val item = state.currentItem ?: return
-        val isCorrect = selectedOptionEn == item.correctOptionEn
-        processBlitzAnswer(state, isCorrect, isFreeBonus = false, explanation = item.explanationEs)
-    }
-
-    fun submitBlitzFreeAnswer() {
-        val state = _blitzState.value ?: return
-        if (state.isFinished) return
-        val item = state.currentItem ?: return
-        val text = state.freeInputText.trim()
-        if (text.isBlank()) return
-        dictationController.stopListening()
-        val eval = LocalTurnEvaluator.evaluate(item.turnForFreeEvaluation, text)
-        val isCorrect = eval.outcome == EvaluationOutcome.PASSED
-        processBlitzAnswer(state, isCorrect, isFreeBonus = true, explanation = eval.explanationEs)
-    }
-
-    private fun processBlitzAnswer(
-        state: BlitzGameState,
-        isCorrect: Boolean,
-        isFreeBonus: Boolean,
-        explanation: String
-    ) {
-        if (isCorrect) {
-            val nextCombo = state.combo + 1
-            val mult = nextCombo.coerceAtMost(4)
-            val basePts = if (isFreeBonus) 100 else 50
-            val gained = basePts * mult
-            val getsTimeBonus = nextCombo % 3 == 0
-            val nextTime = if (getsTimeBonus) (state.secondsLeft + 3).coerceAtMost(60) else state.secondsLeft
-            val nextIdx = state.currentIndex + 1
-
-            val updated = state.copy(
-                currentIndex = nextIdx,
-                secondsLeft = nextTime,
-                score = state.score + gained,
-                combo = nextCombo,
-                maxCombo = maxOf(state.maxCombo, nextCombo),
-                answeredCorrectly = state.answeredCorrectly + 1,
-                freeInputText = "",
-                lastOutcomeCorrect = true,
-                lastFeedbackEs = if (getsTimeBonus) "+$gained pts · ¡+3 s por racha x$nextCombo!" else "+$gained pts · ¡Acertaste!",
-                timeBonusAwarded = getsTimeBonus
-            )
-            _blitzState.value = updated
-            updated.currentItem?.let { nextItem ->
-                voiceCoach.speak(nextItem.partnerLineEn, currentVoiceProfile(), false, "blitz_prompt")
-            }
-        } else {
-            val nextHearts = (state.heartsLeft - 1).coerceAtLeast(0)
-            val nextState = state.copy(
-                currentIndex = state.currentIndex + 1,
-                heartsLeft = nextHearts,
-                combo = 0,
-                freeInputText = "",
-                lastOutcomeCorrect = false,
-                lastFeedbackEs = "Ups · Era: \"${state.currentItem?.correctOptionEn.orEmpty()}\"",
-                timeBonusAwarded = false
-            )
-            if (nextHearts == 0) {
-                finishBlitz(nextState)
-            } else {
-                _blitzState.value = nextState
-                nextState.currentItem?.let { nextItem ->
-                    voiceCoach.speak(nextItem.partnerLineEn, currentVoiceProfile(), false, "blitz_prompt")
-                }
-            }
-        }
-    }
-
-    private fun finishBlitz(finalState: BlitzGameState) {
-        blitzTimerJob?.cancel()
-        voiceCoach.stop()
-        dictationController.stopListening()
-        val prevBest = preferences.value.blitzBestScore
-        val isNewRecord = finalState.score > prevBest && finalState.score > 0
-        val xpReward = (finalState.score / 10).coerceAtLeast(15)
-        _blitzState.value = finalState.copy(
-            isFinished = true,
-            isNewRecord = isNewRecord,
-            xpRewarded = xpReward
-        )
-        viewModelScope.launch {
-            repository.recordBlitzCompletion(score = finalState.score, xpEarned = xpReward)
-        }
-    }
-
-    fun closeBlitz() {
-        blitzTimerJob?.cancel()
-        voiceCoach.stop()
-        dictationController.destroyRecognizer()
-        _blitzState.value = null
-    }
-
-    // --- Voice Comparison (Blind A / B / C) ---
-
-    fun resetVoiceComparison() {
-        voiceCoach.stop()
-        val voices = repository.catalogFlow.value?.voices ?: emptyList()
-        _voiceComparisonState.value = createShuffledVoiceComparison(voices)
-    }
-
-    fun playBlindVoiceSample(sample: BlindVoiceSample) {
-        voiceCoach.speak(
-            textEn = LessonCatalog.VOICE_COMPARISON_SAMPLE_EN,
-            voiceProfile = sample.profile,
-            slow = false,
-            tag = "voice_${sample.profile.id}"
-        )
-        _voiceComparisonState.update { state ->
-            state.copy(playedVoiceIds = state.playedVoiceIds + sample.profile.id)
-        }
-    }
-
-    fun chooseFavoriteVoice(sample: BlindVoiceSample) {
-        voiceCoach.stop()
-        _voiceComparisonState.update { state ->
-            state.copy(
-                selectedVoiceId = sample.profile.id,
-                isRevealed = true
-            )
-        }
-        viewModelScope.launch {
-            repository.setSelectedVoice(sample.profile.id, fromComparison = true)
-        }
-    }
-
     // --- Settings ---
 
     fun setThemeMode(mode: ThemeMode) {
@@ -997,14 +716,14 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch {
             repository.setRemindersEnabled(enabled)
             if (!enabled) {
-                ReviewReminderScheduler.cancelReminders(getApplication())
+                ReviewReminderScheduler.cancelReminders(appContext)
             }
         }
     }
 
     fun sendTestReminderNotification(): Boolean {
         return ReviewReminderScheduler.showImmediateNotification(
-            context = getApplication(),
+            context = appContext,
             title = "Recordatorio de HablaYa",
             body = "Tu racha te espera: repasa una misión de inglés en 2 minutos."
         )
@@ -1014,62 +733,9 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         viewModelScope.launch { repository.clearAllProgress() }
     }
 
-    override fun onCleared() {
-        super.onCleared()
-        runCatching {
-            getApplication<Application>().getSystemService(ConnectivityManager::class.java)
-                ?.unregisterNetworkCallback(networkCallback)
-        }
-        blitzTimerJob?.cancel()
-        voiceCoach.shutdown()
-        dictationController.destroyRecognizer()
-    }
-
     companion object {
         private const val RELOCK_GRACE_MILLIS = 30_000L
 
-        fun createShuffledVoiceComparison(
-            profiles: List<VoiceProfile>
-        ): VoiceComparisonState {
-            val labels = listOf("Voz A", "Voz B", "Voz C")
-            val shuffled = profiles.shuffled()
-            val samples = shuffled.mapIndexed { idx, profile ->
-                BlindVoiceSample(
-                    blindLabel = labels.getOrElse(idx) { "Voz ${idx + 1}" },
-                    profile = profile
-                )
-            }
-            return VoiceComparisonState(samples = samples)
-        }
 
-        fun buildBlitzDeckFromLessons(lessons: List<Lesson>): List<BlitzRoundItem> {
-            val raw = lessons.flatMap { it.practice.turns + it.review.turns }
-            
-            return raw.map { turn ->
-                // Generate some distractors based on other turns if possible
-                val distractors = raw.filter { it.id != turn.id }
-                    .shuffled()
-                    .take(2)
-                    .map { it.modelExampleEn }
-                
-                // Fallback distractors if catalog is too small
-                val finalDistractors = if (distractors.size < 2) {
-                    listOf("I am not sure.", "Could you repeat that?")
-                } else {
-                    distractors
-                }
-
-                BlitzRoundItem(
-                    id = "blitz_${turn.id}",
-                    partnerRoleEs = turn.partnerRoleEs,
-                    partnerLineEn = turn.partnerLineEn,
-                    taskInstructionEs = turn.taskInstructionEs,
-                    correctOptionEn = turn.modelExampleEn,
-                    optionsEn = (listOf(turn.modelExampleEn) + finalDistractors).shuffled(),
-                    turnForFreeEvaluation = turn,
-                    explanationEs = turn.defaultSuccessExplanationEs
-                )
-            }.shuffled()
-        }
     }
 }

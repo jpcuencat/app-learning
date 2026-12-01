@@ -5,7 +5,7 @@ import com.example.domain.LocalTurnEvaluator
 import com.example.domain.SpacedRepetitionScheduler
 import com.example.model.CefrLevel
 import com.example.model.EvaluationOutcome
-import com.example.ui.viewmodel.HablaYaViewModel
+import com.example.ui.viewmodel.VoiceComparisonViewModel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -100,7 +100,7 @@ class HablaYaDomainUnitTest {
 
     @Test
     fun `voice comparison creates three blind A B C samples initially hidden`() {
-        val state = HablaYaViewModel.createShuffledVoiceComparison(LessonCatalog.initialVoiceProfiles)
+        val state = VoiceComparisonViewModel.createShuffledVoiceComparison(LessonCatalog.initialVoiceProfiles)
 
         assertEquals(3, state.samples.size)
         assertEquals(listOf("Voz A", "Voz B", "Voz C"), state.samples.map { it.blindLabel })

@@ -76,6 +76,14 @@ class HablaYaRepository(
 
     val preferencesFlow: Flow<UserPreferences> = preferencesStore.preferencesFlow
 
+    /** Voice for [voiceId] from the active catalog, falling back to the first available one. */
+    fun voiceProfile(voiceId: String): com.example.model.VoiceProfile {
+        val profiles = catalogFlow.value?.voices.orEmpty()
+        return profiles.find { it.id == voiceId }
+            ?: profiles.firstOrNull()
+            ?: LessonCatalog.initialVoiceProfiles.first()
+    }
+
     val progressMapFlow: Flow<Map<String, LessonProgressSummary>> =
         progressDao.observeAllProgress().map { entities ->
             entities.associate { it.lessonId to it.toDomain() }
