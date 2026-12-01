@@ -21,8 +21,9 @@ services:
   api:
     build: .
     restart: unless-stopped
+    # Localhost only: the emulator reaches it via 10.0.2.2, a physical phone via `adb reverse tcp:8050 tcp:8050`.
     ports:
-      - "8050:8000"
+      - "127.0.0.1:8050:8000"
     environment:
       DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
       API_KEY: ${API_KEY}
