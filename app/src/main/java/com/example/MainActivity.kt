@@ -61,6 +61,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavHostController
+import androidx.navigation.NavDestination.Companion.hierarchy
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navDeepLink
 import dagger.hilt.android.AndroidEntryPoint
 import com.example.ui.viewmodel.BlitzViewModel
 import com.example.ui.viewmodel.VoiceComparisonViewModel
@@ -350,8 +358,13 @@ private fun MainTabbedShell(
     pendingSyncCount: Int,
     isOnline: Boolean
 ) {
-    // Saveable: survives rotation and process recreation (enum is Serializable).
-    var currentTab by rememberSaveable { mutableStateOf(TopDestination.HOME) }
+    // Tabs are Navigation Compose destinations: system Back returns to Mapa, each tab keeps
+    // its own saved state, and hablaya://tab/<route> deep links open a tab directly.
+    val navController = rememberNavController()
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentTab = TopDestination.entries.firstOrNull { dest ->
+        backStackEntry?.destination?.hierarchy?.any { it.route == dest.route } == true
+    } ?: TopDestination.HOME
     val currentVoice = LessonCatalog.findVoiceProfile(preferences.selectedVoiceId)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -370,7 +383,7 @@ private fun MainTabbedShell(
                                 if (dest == TopDestination.VOICES && currentTab != TopDestination.VOICES) {
                                     voiceViewModel.resetVoiceComparison()
                                 }
-                                currentTab = dest
+                                navController.navigateToTab(dest)
                             },
                             icon = {
                                 Icon(
@@ -385,7 +398,7 @@ private fun MainTabbedShell(
                 }
 
                 TabContentHost(
-                    currentTab = currentTab,
+                    navController = navController,
                     viewModel = viewModel,
                     blitzViewModel = blitzViewModel,
                     voiceViewModel = voiceViewModel,
@@ -401,7 +414,7 @@ private fun MainTabbedShell(
                     isOnline = isOnline,
                     onNavigateToVoices = {
                         voiceViewModel.resetVoiceComparison()
-                        currentTab = TopDestination.VOICES
+                        navController.navigateToTab(TopDestination.VOICES)
                     },
                     modifier = Modifier
                         .weight(1f)
@@ -422,7 +435,7 @@ private fun MainTabbedShell(
                                     if (dest == TopDestination.VOICES && currentTab != TopDestination.VOICES) {
                                         voiceViewModel.resetVoiceComparison()
                                     }
-                                    currentTab = dest
+                                    navController.navigateToTab(dest)
                                 },
                                 icon = {
                                     Icon(
@@ -438,7 +451,7 @@ private fun MainTabbedShell(
                 }
             ) { innerPadding ->
                 TabContentHost(
-                    currentTab = currentTab,
+                    navController = navController,
                     viewModel = viewModel,
                     blitzViewModel = blitzViewModel,
                     voiceViewModel = voiceViewModel,
@@ -454,7 +467,7 @@ private fun MainTabbedShell(
                     isOnline = isOnline,
                     onNavigateToVoices = {
                         voiceViewModel.resetVoiceComparison()
-                        currentTab = TopDestination.VOICES
+                        navController.navigateToTab(TopDestination.VOICES)
                     },
                     modifier = Modifier
                         .fillMaxSize()
@@ -468,7 +481,7 @@ private fun MainTabbedShell(
 
 @Composable
 private fun TabContentHost(
-    currentTab: TopDestination,
+    navController: NavHostController,
     viewModel: HablaYaViewModel,
     blitzViewModel: BlitzViewModel,
     voiceViewModel: VoiceComparisonViewModel,
@@ -489,23 +502,24 @@ private fun TabContentHost(
     val celebrateLessonId by viewModel.pendingPathCelebration.collectAsStateWithLifecycle()
     Column(modifier = modifier) {
     OfflineBanner(visible = !isOnline, pendingSyncCount = pendingSyncCount)
-    AnimatedContent(
-        targetState = currentTab,
-        transitionSpec = {
-            if (reducedMotion) {
-                fadeIn(tween(90)) togetherWith fadeOut(tween(90))
-            } else {
-                val forward = targetState.ordinal > initialState.ordinal
-                (slideInHorizontally(tween(260)) { if (forward) it / 8 else -it / 8 } + fadeIn(tween(220))) togetherWith
-                    fadeOut(tween(140))
-            }
-        },
-        label = "tab_switch",
-        modifier = Modifier.weight(1f)
-    ) { tab ->
     val tabModifier = Modifier.fillMaxSize()
-    when (tab) {
-        TopDestination.HOME -> HomeScreen(
+    NavHost(
+        navController = navController,
+        startDestination = TopDestination.HOME.route,
+        modifier = Modifier.weight(1f),
+        enterTransition = {
+            if (reducedMotion) fadeIn(tween(90))
+            else slideInHorizontally(tween(260)) { it / 8 } + fadeIn(tween(220))
+        },
+        exitTransition = { fadeOut(tween(if (reducedMotion) 90 else 140)) },
+        popEnterTransition = {
+            if (reducedMotion) fadeIn(tween(90))
+            else slideInHorizontally(tween(260)) { -it / 8 } + fadeIn(tween(220))
+        },
+        popExitTransition = { fadeOut(tween(if (reducedMotion) 90 else 140)) }
+    ) {
+        composable(TopDestination.HOME.route, deepLinks = TopDestination.HOME.deepLinks()) {
+        HomeScreen(
             lessons = allLessons,
             isSyncing = isSyncing,
             selectedLevel = selectedLevel,
@@ -522,8 +536,10 @@ private fun TabContentHost(
             celebrateLessonId = celebrateLessonId,
             onCelebrationShown = { viewModel.consumePathCelebration() }
         )
+        }
 
-        TopDestination.VOICES -> VoiceComparisonScreen(
+        composable(TopDestination.VOICES.route, deepLinks = TopDestination.VOICES.deepLinks()) {
+        VoiceComparisonScreen(
             comparisonState = voiceComparisonState,
             speechState = speechState,
             activeDefaultVoiceId = preferences.selectedVoiceId,
@@ -533,8 +549,10 @@ private fun TabContentHost(
             onReshuffle = { voiceViewModel.resetVoiceComparison() },
             modifier = tabModifier
         )
+        }
 
-        TopDestination.SETTINGS -> SettingsScreen(
+        composable(TopDestination.SETTINGS.route, deepLinks = TopDestination.SETTINGS.deepLinks()) {
+        SettingsScreen(
             preferences = preferences,
             currentVoice = currentVoice,
             pendingSyncCount = pendingSyncCount,
@@ -546,7 +564,19 @@ private fun TabContentHost(
             onClearProgress = { viewModel.clearAllProgress() },
             modifier = tabModifier
         )
+        }
     }
     }
+}
+
+/** Deep link that opens this tab, e.g. hablaya://tab/voices. */
+private fun TopDestination.deepLinks() = listOf(navDeepLink { uriPattern = "hablaya://tab/$route" })
+
+/** Standard bottom-navigation behavior: single copy per tab, state saved and restored. */
+private fun NavHostController.navigateToTab(dest: TopDestination) {
+    navigate(dest.route) {
+        popUpTo(graph.findStartDestination().id) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
     }
 }
