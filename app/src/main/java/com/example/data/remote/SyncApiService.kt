@@ -48,12 +48,14 @@ interface SyncApiService {
     suspend fun syncProgress(
         @Header("X-Api-Key") apiKey: String,
         @Header("X-User-Id") userId: String,
+        @Header("X-User-Token") userToken: String,
         @Body request: ProgressSyncRequest
     ): retrofit2.Response<Unit>
 
     @GET("catalog")
     suspend fun getCatalog(
         @Header("X-Api-Key") apiKey: String,
-        @Header("X-User-Id") userId: String
+        @Header("X-User-Id") userId: String,
+        @Header("X-User-Token") userToken: String
     ): retrofit2.Response<CatalogResponse>
 }

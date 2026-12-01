@@ -3,7 +3,23 @@ package com.example
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.filled.CloudOff
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -30,6 +46,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -52,7 +73,10 @@ import com.example.ui.screens.PracticeTurnScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceComparisonScreen
 import com.example.ui.theme.HablaYaTheme
+import com.example.ui.motion.rememberReducedMotion
 import com.example.ui.viewmodel.HablaYaViewModel
+import com.example.ui.viewmodel.PracticeSessionState
+import com.example.ui.viewmodel.BlitzGameState
 
 private enum class TopDestination(
     val route: String,
@@ -90,6 +114,7 @@ class MainActivity : FragmentActivity() {
             val pendingSyncCount by viewModel.pendingSyncCount.collectAsStateWithLifecycle()
             val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
             val isLockResolved by viewModel.isLockResolved.collectAsStateWithLifecycle()
+            val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
 
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onAppBackgrounded() }
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForegrounded() }
@@ -127,10 +152,40 @@ class MainActivity : FragmentActivity() {
                             onRequestAuth = triggerBiometricPrompt
                         )
                     } else {
-                        val activeBlitz = blitzState
-                        val activeSession = sessionState
+                        // Keep the last non-null state so the *exiting* screen can still render
+                        // its content while it animates out.
+                        var lastBlitz by remember { mutableStateOf<BlitzGameState?>(null) }
+                        var lastSession by remember { mutableStateOf<PracticeSessionState?>(null) }
+                        blitzState?.let { lastBlitz = it }
+                        sessionState?.let { lastSession = it }
+
+                        val rootScreen = when {
+                            blitzState != null -> RootScreen.BLITZ
+                            sessionState?.completionResult != null -> RootScreen.SUMMARY
+                            sessionState != null -> RootScreen.PRACTICE
+                            else -> RootScreen.TABS
+                        }
+                        val reducedMotion = rememberReducedMotion()
+
+                        AnimatedContent(
+                            targetState = rootScreen,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    fadeIn(tween(120)) togetherWith fadeOut(tween(120))
+                                } else if (targetState.depth > initialState.depth) {
+                                    (slideInHorizontally(tween(320)) { it / 3 } + fadeIn(tween(240))) togetherWith
+                                        (slideOutHorizontally(tween(320)) { -it / 6 } + fadeOut(tween(200)))
+                                } else {
+                                    (slideInHorizontally(tween(320)) { -it / 6 } + fadeIn(tween(240))) togetherWith
+                                        (slideOutHorizontally(tween(320)) { it / 3 } + fadeOut(tween(200)))
+                                }
+                            },
+                            label = "root_navigation"
+                        ) { screen ->
+                        val activeBlitz = lastBlitz
+                        val activeSession = lastSession
                         when {
-                            activeBlitz != null -> {
+                            screen == RootScreen.BLITZ && activeBlitz != null -> {
                                 LightningBlitzScreen(
                                     state = activeBlitz,
                                     bestScore = preferences.blitzBestScore,
@@ -146,7 +201,7 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            activeSession != null && activeSession.completionResult != null -> {
+                            screen == RootScreen.SUMMARY && activeSession?.completionResult != null -> {
                                 LessonSummaryScreen(
                                     result = activeSession.completionResult,
                                     onPlayPhrase = { viewModel.playPocketPhrase(it) },
@@ -161,12 +216,12 @@ class MainActivity : FragmentActivity() {
                                 )
                             }
 
-                            activeSession != null -> {
+                            screen == RootScreen.PRACTICE && activeSession != null -> {
                                 PracticeTurnScreen(
                                     session = activeSession,
                                     speechState = speechState,
                                     dictationState = dictationState,
-                                    isOnline = viewModel.isDeviceOnline(),
+                                    isOnline = isOnline,
                                     onBack = { viewModel.closeSession() },
                                     onPlayPartnerPhrase = { slow -> viewModel.playPartnerPhrase(slow) },
                                     onPlayReaction = { viewModel.playCharacterReaction() },
@@ -202,12 +257,60 @@ class MainActivity : FragmentActivity() {
                                     selectedLevel = selectedLevel,
                                     speechState = speechState,
                                     voiceComparisonState = voiceComparisonState,
-                                    pendingSyncCount = pendingSyncCount
+                                    pendingSyncCount = pendingSyncCount,
+                                    isOnline = isOnline
                                 )
                             }
                         }
+                        }
                     }
                 }
+            }
+        }
+    }
+}
+
+/** Root destinations; [depth] decides the slide direction of the transition. */
+private enum class RootScreen(val depth: Int) {
+    TABS(0),
+    PRACTICE(1),
+    BLITZ(1),
+    SUMMARY(2)
+}
+
+/** Animated, screen-reader-announced banner shown while the device has no connectivity. */
+@Composable
+private fun OfflineBanner(visible: Boolean, pendingSyncCount: Int) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut()
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.inverseSurface,
+            contentColor = MaterialTheme.colorScheme.inverseOnSurface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .semantics { liveRegion = LiveRegionMode.Polite }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Filled.CloudOff,
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Text(
+                    text = if (pendingSyncCount > 0) {
+                        "Sin conexión · $pendingSyncCount avance(s) se sincronizarán al volver"
+                    } else {
+                        "Sin conexión · puedes seguir practicando, tu progreso se guarda"
+                    },
+                    style = MaterialTheme.typography.labelMedium
+                )
             }
         }
     }
@@ -223,9 +326,11 @@ private fun MainTabbedShell(
     selectedLevel: com.example.model.CefrLevel,
     speechState: com.example.speech.SpeechPlaybackState,
     voiceComparisonState: com.example.ui.viewmodel.VoiceComparisonState,
-    pendingSyncCount: Int
+    pendingSyncCount: Int,
+    isOnline: Boolean
 ) {
-    var currentTab by remember { mutableStateOf(TopDestination.HOME) }
+    // Saveable: survives rotation and process recreation (enum is Serializable).
+    var currentTab by rememberSaveable { mutableStateOf(TopDestination.HOME) }
     val currentVoice = LessonCatalog.findVoiceProfile(preferences.selectedVoiceId)
 
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -270,6 +375,7 @@ private fun MainTabbedShell(
                     speechState = speechState,
                     voiceComparisonState = voiceComparisonState,
                     pendingSyncCount = pendingSyncCount,
+                    isOnline = isOnline,
                     onNavigateToVoices = {
                         viewModel.resetVoiceComparison()
                         currentTab = TopDestination.VOICES
@@ -320,6 +426,7 @@ private fun MainTabbedShell(
                     speechState = speechState,
                     voiceComparisonState = voiceComparisonState,
                     pendingSyncCount = pendingSyncCount,
+                    isOnline = isOnline,
                     onNavigateToVoices = {
                         viewModel.resetVoiceComparison()
                         currentTab = TopDestination.VOICES
@@ -347,10 +454,29 @@ private fun TabContentHost(
     speechState: com.example.speech.SpeechPlaybackState,
     voiceComparisonState: com.example.ui.viewmodel.VoiceComparisonState,
     pendingSyncCount: Int,
+    isOnline: Boolean,
     onNavigateToVoices: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    when (currentTab) {
+    val reducedMotion = rememberReducedMotion()
+    Column(modifier = modifier) {
+    OfflineBanner(visible = !isOnline, pendingSyncCount = pendingSyncCount)
+    AnimatedContent(
+        targetState = currentTab,
+        transitionSpec = {
+            if (reducedMotion) {
+                fadeIn(tween(90)) togetherWith fadeOut(tween(90))
+            } else {
+                val forward = targetState.ordinal > initialState.ordinal
+                (slideInHorizontally(tween(260)) { if (forward) it / 8 else -it / 8 } + fadeIn(tween(220))) togetherWith
+                    fadeOut(tween(140))
+            }
+        },
+        label = "tab_switch",
+        modifier = Modifier.weight(1f)
+    ) { tab ->
+    val tabModifier = Modifier.fillMaxSize()
+    when (tab) {
         TopDestination.HOME -> HomeScreen(
             lessons = allLessons,
             isSyncing = isSyncing,
@@ -358,13 +484,13 @@ private fun TabContentHost(
             progressMap = progressMap,
             preferences = preferences,
             currentVoice = currentVoice,
-            isOnline = viewModel.isDeviceOnline(),
+            isOnline = isOnline,
             onSelectLevel = { viewModel.selectLevel(it) },
             onOpenLesson = { id, mode, resume -> viewModel.startSession(id, mode, resume) },
             onStartBlitz = { viewModel.startBlitzGame() },
             onPlayPocketPhrase = { viewModel.playPocketPhrase(it) },
             onOpenVoiceComparison = onNavigateToVoices,
-            modifier = modifier
+            modifier = tabModifier
         )
 
         TopDestination.VOICES -> VoiceComparisonScreen(
@@ -375,7 +501,7 @@ private fun TabContentHost(
             onStopAudio = { viewModel.stopAudio() },
             onChooseFavorite = { viewModel.chooseFavoriteVoice(it) },
             onReshuffle = { viewModel.resetVoiceComparison() },
-            modifier = modifier
+            modifier = tabModifier
         )
 
         TopDestination.SETTINGS -> SettingsScreen(
@@ -388,7 +514,9 @@ private fun TabContentHost(
             onTestNotification = { viewModel.sendTestReminderNotification() },
             onOpenVoiceComparison = onNavigateToVoices,
             onClearProgress = { viewModel.clearAllProgress() },
-            modifier = modifier
+            modifier = tabModifier
         )
+    }
+    }
     }
 }

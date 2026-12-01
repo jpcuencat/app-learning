@@ -106,6 +106,11 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.images.lessonImageRes
+import com.example.ui.motion.rememberReducedMotion
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import com.example.data.LessonCatalog
 import com.example.data.local.UserPreferences
 import com.example.domain.SpacedRepetitionScheduler
@@ -861,6 +866,41 @@ private fun CityRouteMapCard(
     }
 }
 
+/**
+ * Halo behind a map node. The infinite transition only exists for the active node, and the
+ * scale is applied in graphicsLayer so the pulse never recomposes the node.
+ */
+@Composable
+private fun NodeAura(color: Color, pulsing: Boolean) {
+    val reducedMotion = rememberReducedMotion()
+    val auraModifier = Modifier
+        .size(86.dp)
+        .clip(CircleShape)
+        .background(color.copy(alpha = 0.22f))
+    if (!pulsing || reducedMotion) {
+        Box(modifier = auraModifier)
+        return
+    }
+    val pulseTransition = rememberInfiniteTransition(label = "node_pulse")
+    val pulseScale = pulseTransition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.07f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse_scale"
+    )
+    Box(
+        modifier = Modifier
+            .graphicsLayer {
+                scaleX = pulseScale.value
+                scaleY = pulseScale.value
+            }
+            .then(auraModifier)
+    )
+}
+
 @Composable
 private fun MissionNodePin(
     lesson: Lesson,
@@ -875,17 +915,6 @@ private fun MissionNodePin(
     val hasTurnInProgress = (progress?.practiceTurnIndex ?: 0) > 0
     val reviewDue = SpacedRepetitionScheduler.isReviewDue(progress?.nextReviewEpochDay)
     val isCompleted = (progress?.practiceCompletedCount ?: 0) > 0
-
-    val pulseTransition = rememberInfiniteTransition(label = "node_pulse")
-    val pulseScale by pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (isActiveNext) 1.07f else 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
 
     val ringColor = when {
         lesson.isBossMission -> MaterialTheme.colorScheme.tertiary
@@ -907,7 +936,11 @@ private fun MissionNodePin(
     Column(
         modifier = modifier
             .clip(MaterialTheme.shapes.medium)
-            .clickable(onClick = onClick)
+            .clickable(role = Role.Button, onClickLabel = "Abrir misión", onClick = onClick)
+            // One focus stop per node with a meaningful spoken state for TalkBack.
+            .semantics(mergeDescendants = true) {
+                stateDescription = "$stars de 3 estrellas · $statusChipText"
+            }
             .padding(horizontal = 6.dp, vertical = 4.dp)
             .testTag("lesson_card_${lesson.id}"),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -916,13 +949,7 @@ private fun MissionNodePin(
         Box(contentAlignment = Alignment.Center) {
             // Outer pulsing aura for active mission
             if (isActiveNext || lesson.isBossMission) {
-                Box(
-                    modifier = Modifier
-                        .size(86.dp)
-                        .scale(pulseScale)
-                        .clip(CircleShape)
-                        .background(ringColor.copy(alpha = 0.22f))
-                )
+                NodeAura(color = ringColor, pulsing = isActiveNext)
             }
 
             // Circular scene artwork framed in thick game ring

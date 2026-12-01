@@ -10,6 +10,10 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -24,6 +28,8 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.semantics.Role
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -111,6 +117,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ui.images.lessonImageRes
+import com.example.ui.motion.reactOnChange
+import com.example.ui.motion.rememberHaptics
+import com.example.ui.motion.rememberReducedMotion
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.TextStyle
 import com.example.model.EvaluationOutcome
 import com.example.model.EvaluationSource
 import com.example.model.InputMode
@@ -197,9 +209,13 @@ fun PracticeTurnScreen(
 
     // Procedural offline NYC ambient soundscape (completely pauses AudioTrack during mic usage)
     val ambiencePlayer = remember { NycAmbiencePlayer() }
-    DisposableEffect(ambienceKind) {
-        ambiencePlayer.setEnabled(ambienceEnabled, ambienceKind)
+    // Released only when the screen leaves composition; release() kills its scope for good,
+    // so it must not run when the scene (ambienceKind) changes mid-session.
+    DisposableEffect(Unit) {
         onDispose { ambiencePlayer.release() }
+    }
+    LaunchedEffect(ambienceKind) {
+        ambiencePlayer.setEnabled(ambienceEnabled, ambienceKind)
     }
     LaunchedEffect(speechState.isSpeaking) {
         ambiencePlayer.setDucked(speechState.isSpeaking)
@@ -213,16 +229,15 @@ fun PracticeTurnScreen(
         showArrivalSplash = true
     }
 
-    // Typewriter reveal for the live NYC character's dialogue on each turn
     val turn = session.currentTurn
-    var revealedLine by remember(turn.id) { mutableStateOf("") }
-    LaunchedEffect(turn.id, showArrivalSplash) {
-        if (showArrivalSplash) return@LaunchedEffect
-        revealedLine = ""
-        val full = turn.partnerLineEn
-        for (i in 1..full.length) {
-            revealedLine = full.substring(0, i)
-            delay(18L)
+    val haptics = rememberHaptics()
+
+    // Haptic confirmation the moment an evaluation result arrives.
+    LaunchedEffect(session.feedback) {
+        when (session.feedback?.outcome) {
+            EvaluationOutcome.PASSED -> haptics.success()
+            null -> Unit
+            else -> haptics.error()
         }
     }
 
@@ -325,7 +340,7 @@ fun PracticeTurnScreen(
         NycFullScreenBackdrop(
             imageRes = lessonImageRes(session.lesson.imageKey),
             theme = nycSpec.theme,
-            cameraPanOffsetPx = cameraPanPx
+            cameraPanOffsetPx = { cameraPanPx }
         )
 
         // LAYER 1: Floating Transparent First-Person HUD + Stage + Action Console
@@ -376,7 +391,12 @@ fun PracticeTurnScreen(
                         // Expressive animated New Yorker facing you
                         Column(
                             horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.align(Alignment.Center)
+                            modifier = Modifier
+                                .align(Alignment.Center)
+                                .reactOnChange(
+                                    trigger = feedback,
+                                    positive = feedback?.let { it.outcome == EvaluationOutcome.PASSED }
+                                )
                         ) {
                             NycFirstPersonCharacter(
                                 theme = nycSpec.theme,
@@ -468,11 +488,14 @@ fun PracticeTurnScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.Top
                             ) {
-                                Text(
-                                    text = "“${revealedLine.ifBlank { turn.partnerLineEn }}”",
-                                    style = MaterialTheme.typography.headlineSmall,
-                                    color = Color.White,
-                                    fontWeight = FontWeight.Bold,
+                                TypewriterText(
+                                    fullText = turn.partnerLineEn,
+                                    resetKey = turn.id,
+                                    start = !showArrivalSplash,
+                                    style = MaterialTheme.typography.headlineSmall.copy(
+                                        color = Color.White,
+                                        fontWeight = FontWeight.Bold
+                                    ),
                                     modifier = Modifier.weight(1f)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -501,9 +524,10 @@ fun PracticeTurnScreen(
                                     color = NycTeal.copy(alpha = 0.22f),
                                     border = BorderStroke(1.dp, NycTeal.copy(alpha = 0.55f)),
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .weight(1f)
                                         .clip(RoundedCornerShape(50))
-                                        .clickable { onPlayPartnerPhrase(false) }
+                                        .clickable(role = Role.Button) { onPlayPartnerPhrase(false) }
                                         .testTag("listen_phrase_button")
                                 ) {
                                     Row(
@@ -533,9 +557,10 @@ fun PracticeTurnScreen(
                                     color = Color.White.copy(alpha = 0.10f),
                                     border = BorderStroke(1.dp, Color.White.copy(alpha = 0.25f)),
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .weight(1f)
                                         .clip(RoundedCornerShape(50))
-                                        .clickable { onPlayPartnerPhrase(true) }
+                                        .clickable(role = Role.Button) { onPlayPartnerPhrase(true) }
                                         .testTag("listen_slow_button")
                                 ) {
                                     Row(
@@ -572,8 +597,9 @@ fun PracticeTurnScreen(
                                         if (session.showPartnerTranslation) NycAmber else Color.White.copy(alpha = 0.24f)
                                     ),
                                     modifier = Modifier
+                                        .minimumInteractiveComponentSize()
                                         .clip(RoundedCornerShape(50))
-                                        .clickable { onTogglePartnerTranslation() }
+                                        .clickable(role = Role.Button) { onTogglePartnerTranslation() }
                                         .testTag("toggle_translation_button")
                                 ) {
                                     Box(
@@ -718,8 +744,9 @@ fun PracticeTurnScreen(
                                         },
                                         border = BorderStroke(1.dp, NycAmber.copy(alpha = 0.5f)),
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onToggleHint() }
+                                            .clickable(role = Role.Button) { onToggleHint() }
                                             .testTag("see_hint_button")
                                     ) {
                                         Row(
@@ -777,9 +804,10 @@ fun PracticeTurnScreen(
                                         shape = RoundedCornerShape(50),
                                         color = if (speakSelected) NycTeal else Color.Transparent,
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .weight(1f)
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSwitchInputMode(InputMode.SPEAK) }
+                                            .clickable(role = Role.Button) { onSwitchInputMode(InputMode.SPEAK) }
                                             .testTag("mode_speak_tab")
                                     ) {
                                         Row(
@@ -808,9 +836,10 @@ fun PracticeTurnScreen(
                                         shape = RoundedCornerShape(50),
                                         color = if (writeSelected) NycTeal else Color.Transparent,
                                         modifier = Modifier
+                                            .minimumInteractiveComponentSize()
                                             .weight(1f)
                                             .clip(RoundedCornerShape(50))
-                                            .clickable { onSwitchInputMode(InputMode.WRITE) }
+                                            .clickable(role = Role.Button) { onSwitchInputMode(InputMode.WRITE) }
                                             .testTag("mode_write_tab")
                                     ) {
                                         Row(
@@ -915,14 +944,32 @@ fun PracticeTurnScreen(
                         }
                     }
 
-                    // Frosted NYC Coach Outcome Card
-                    if (feedback != null) {
-                        NycGlassFeedbackCard(
-                            feedback = feedback,
-                            isOnline = isOnline,
-                            onPlayExample = { onPlayModelExample(feedback.modelExampleEn) },
-                            onConsultAiTutor = onConsultAiTutor
-                        )
+                    // Frosted NYC Coach Outcome Card: springs in so the result feels immediate
+                    var lastFeedback by remember { mutableStateOf(feedback) }
+                    if (feedback != null) lastFeedback = feedback
+                    val reducedMotion = rememberReducedMotion()
+                    AnimatedVisibility(
+                        visible = feedback != null,
+                        enter = if (reducedMotion) fadeIn() else {
+                            fadeIn() + slideInVertically { it / 3 } +
+                                scaleIn(
+                                    initialScale = 0.92f,
+                                    animationSpec = spring(
+                                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                                        stiffness = Spring.StiffnessMediumLow
+                                    )
+                                )
+                        },
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        lastFeedback?.let { shown ->
+                            NycGlassFeedbackCard(
+                                feedback = shown,
+                                isOnline = isOnline,
+                                onPlayExample = { onPlayModelExample(shown.modelExampleEn) },
+                                onConsultAiTutor = onConsultAiTutor
+                            )
+                        }
                     }
 
                     Spacer(modifier = Modifier.height(10.dp))
@@ -962,6 +1009,39 @@ fun PracticeTurnScreen(
             onDismiss = { showArrivalSplash = false }
         )
     }
+}
+
+/**
+ * Reveals [fullText] character by character. State lives here so the per-character updates
+ * recompose only this Text, not the whole practice screen. Screen readers always get the
+ * full line, and the effect is skipped when the system disables animations.
+ */
+@Composable
+private fun TypewriterText(
+    fullText: String,
+    resetKey: Any,
+    start: Boolean,
+    style: TextStyle,
+    modifier: Modifier = Modifier
+) {
+    val reducedMotion = rememberReducedMotion()
+    var visibleChars by remember(resetKey) { mutableStateOf(fullText.length) }
+    LaunchedEffect(resetKey, start) {
+        if (!start || reducedMotion) {
+            visibleChars = fullText.length
+            return@LaunchedEffect
+        }
+        visibleChars = 0
+        while (visibleChars < fullText.length) {
+            delay(18L)
+            visibleChars++
+        }
+    }
+    Text(
+        text = "“${fullText.take(visibleChars.coerceAtLeast(1))}”",
+        style = style,
+        modifier = modifier.clearAndSetSemantics { contentDescription = fullText }
+    )
 }
 
 @Composable
@@ -1188,8 +1268,9 @@ private fun NycFloatingTopHud(
                         color = NycGlassDark,
                         border = BorderStroke(1.dp, NycTeal.copy(alpha = 0.45f)),
                         modifier = Modifier
+                            .minimumInteractiveComponentSize()
                             .clip(RoundedCornerShape(50))
-                            .clickable { onToggleHistory() }
+                            .clickable(role = Role.Button) { onToggleHistory() }
                             .testTag("toggle_dialogue_history")
                     ) {
                         Row(

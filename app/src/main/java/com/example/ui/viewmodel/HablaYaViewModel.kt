@@ -138,7 +138,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
         remoteSyncPort = com.example.data.remote.PostgresSyncPort(
             baseUrl = com.example.BuildConfig.SYNC_BASE_URL,
             apiKey = com.example.BuildConfig.SYNC_API_KEY,
-            userIdProvider = { preferencesStore.getOrCreateInstallId() }
+            credentialsProvider = { preferencesStore.getOrCreateInstallCredentials() }
         )
     )
     private val aiTutor: OnlineTutorService = GeminiTutorService()
@@ -203,9 +203,22 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     private var completionJob: Job? = null
     private var syncJob: Job? = null
 
+    private val _isOnline = MutableStateFlow(isDeviceOnline())
+    /** Reactive connectivity for the UI (offline banner, tutor availability). */
+    val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
+
     private val networkCallback = object : ConnectivityManager.NetworkCallback() {
         override fun onAvailable(network: Network) {
+            _isOnline.value = true
             requestSync()
+        }
+
+        override fun onLost(network: Network) {
+            _isOnline.value = isDeviceOnline()
+        }
+
+        override fun onCapabilitiesChanged(network: Network, caps: NetworkCapabilities) {
+            _isOnline.value = caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
         }
     }
 

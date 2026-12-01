@@ -72,6 +72,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import com.example.ui.motion.enterOnKeyChange
+import com.example.ui.motion.shake
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -83,6 +85,26 @@ import androidx.core.content.ContextCompat
 import com.example.speech.DictationState
 import com.example.ui.theme.LocalSemanticColors
 import com.example.ui.viewmodel.BlitzGameState
+
+/** Haptic + motion reaction to every answered question (keyed by the deck position). */
+@Composable
+private fun BlitzAnswerReactions(
+    answerIndex: Int,
+    lastOutcomeCorrect: Boolean?,
+    shake: com.example.ui.motion.ShakeController,
+    reducedMotion: Boolean
+) {
+    val haptics = com.example.ui.motion.rememberHaptics()
+    androidx.compose.runtime.LaunchedEffect(answerIndex) {
+        if (answerIndex == 0 || lastOutcomeCorrect == null) return@LaunchedEffect
+        if (lastOutcomeCorrect) {
+            haptics.success()
+        } else {
+            haptics.error()
+            if (!reducedMotion) shake.shake()
+        }
+    }
+}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -299,6 +321,15 @@ fun LightningBlitzScreen(
                     trackColor = MaterialTheme.colorScheme.surfaceVariant
                 )
 
+                val reducedMotion = com.example.ui.motion.rememberReducedMotion()
+                val shake = com.example.ui.motion.rememberShakeController()
+                BlitzAnswerReactions(
+                    answerIndex = state.currentIndex,
+                    lastOutcomeCorrect = state.lastOutcomeCorrect,
+                    shake = shake,
+                    reducedMotion = reducedMotion
+                )
+
                 // Instant Feedback Flash Banner
                 AnimatedVisibility(
                     visible = state.lastFeedbackEs != null,
@@ -328,7 +359,10 @@ fun LightningBlitzScreen(
                         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
                         border = BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
                         elevation = CardDefaults.cardElevation(defaultElevation = 3.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .shake(shake)
+                            .enterOnKeyChange(state.currentIndex)
                     ) {
                         Column(
                             modifier = Modifier.padding(18.dp),
@@ -405,7 +439,10 @@ fun LightningBlitzScreen(
                     }
 
                     if (!state.isFreeInputMode) {
-                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.enterOnKeyChange(state.currentIndex)
+                        ) {
                             currentItem.optionsEn.forEachIndexed { idx, option ->
                                 Card(
                                     onClick = { onSelectOption(option) },

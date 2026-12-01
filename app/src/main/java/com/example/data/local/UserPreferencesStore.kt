@@ -15,6 +15,8 @@ import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.security.SecureRandom
+import android.util.Base64
 import java.util.UUID
 
 private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
@@ -52,19 +54,37 @@ class UserPreferencesStore(private val context: Context) {
         val BLITZ_BEST_SCORE = intPreferencesKey("blitz_best_score")
         val UNLOCKED_PHRASE_IDS = stringSetPreferencesKey("unlocked_phrase_ids")
         val INSTALL_ID = stringPreferencesKey("install_id")
+        val INSTALL_TOKEN = stringPreferencesKey("install_token")
     }
 
+    /** Anonymous credentials for the sync backend: a public id plus a secret token. */
+    data class InstallCredentials(val userId: String, val token: String)
+
     /**
-     * Anonymous per-install identifier used to scope progress on the sync backend.
-     * Generated once and persisted; replace with the Firebase Auth uid once sign-in exists.
+     * Generated once and persisted together, in a single edit, so the id and token can never
+     * get out of step. The backend registers the token hash on first contact (trust on first
+     * use). Replace with the Firebase Auth uid/ID token once sign-in exists.
      */
-    suspend fun getOrCreateInstallId(): String {
-        context.userPrefsDataStore.data.first()[Keys.INSTALL_ID]?.let { return it }
-        var id = ""
-        context.userPrefsDataStore.edit { prefs ->
-            id = prefs[Keys.INSTALL_ID] ?: UUID.randomUUID().toString().also { prefs[Keys.INSTALL_ID] = it }
+    suspend fun getOrCreateInstallCredentials(): InstallCredentials {
+        context.userPrefsDataStore.data.first().let { prefs ->
+            val id = prefs[Keys.INSTALL_ID]
+            val token = prefs[Keys.INSTALL_TOKEN]
+            if (id != null && token != null) return InstallCredentials(id, token)
         }
-        return id
+        var result: InstallCredentials? = null
+        context.userPrefsDataStore.edit { prefs ->
+            val id = prefs[Keys.INSTALL_ID] ?: UUID.randomUUID().toString()
+            val token = prefs[Keys.INSTALL_TOKEN] ?: newToken()
+            prefs[Keys.INSTALL_ID] = id
+            prefs[Keys.INSTALL_TOKEN] = token
+            result = InstallCredentials(id, token)
+        }
+        return result!!
+    }
+
+    private fun newToken(): String {
+        val bytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        return Base64.encodeToString(bytes, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->

@@ -37,6 +37,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.animation.core.Animatable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -69,7 +74,8 @@ import kotlin.math.sin
 fun NycFullScreenBackdrop(
     @DrawableRes imageRes: Int,
     theme: NycSceneTheme,
-    cameraPanOffsetPx: Float,
+    /** Read lazily so drag updates only touch the draw phase (no recomposition). */
+    cameraPanOffsetPx: () -> Float,
     modifier: Modifier = Modifier
 ) {
     val infinite = rememberInfiniteTransition(label = "nyc_world_vfx")
@@ -92,11 +98,12 @@ fun NycFullScreenBackdrop(
         label = "vfx_clock"
     )
 
-    val animatedPan by animateFloatAsState(
-        targetValue = cameraPanOffsetPx,
-        animationSpec = spring(stiffness = Spring.StiffnessLow),
-        label = "pan_smooth"
-    )
+    val animatedPan = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        snapshotFlow { cameraPanOffsetPx() }.collectLatest { target ->
+            animatedPan.animateTo(target, spring(stiffness = Spring.StiffnessLow))
+        }
+    }
 
     Box(modifier = modifier.fillMaxSize()) {
         // 1. Full-bleed NYC Scene Image with interactive look-around parallax
@@ -110,7 +117,7 @@ fun NycFullScreenBackdrop(
                     val scale = 1.18f + driftProgress * 0.05f
                     scaleX = scale
                     scaleY = scale
-                    translationX = animatedPan + (driftProgress - 0.5f) * 18f
+                    translationX = animatedPan.value + (driftProgress - 0.5f) * 18f
                     translationY = (driftProgress - 0.5f) * -10f
                 }
         )
@@ -140,17 +147,17 @@ fun NycFullScreenBackdrop(
                                     Color(0xFFFFD670).copy(alpha = alpha.coerceIn(0.05f, 0.28f)),
                                     Color.Transparent
                                 ),
-                                center = Offset(w * fx + animatedPan * 0.35f, h * fy + bobY),
+                                center = Offset(w * fx + animatedPan.value * 0.35f, h * fy + bobY),
                                 radius = radius * 2.2f
                             ),
                             radius = radius * 2.2f,
-                            center = Offset(w * fx + animatedPan * 0.35f, h * fy + bobY)
+                            center = Offset(w * fx + animatedPan.value * 0.35f, h * fy + bobY)
                         )
                     }
 
                     // Gentle rising espresso steam ribbons on left & right counter edges
                     for (i in 0..2) {
-                        val baseX = w * (0.16f + i * 0.34f) + animatedPan * 0.25f
+                        val baseX = w * (0.16f + i * 0.34f) + animatedPan.value * 0.25f
                         val rise = (vfxClock + i * 0.33f) % 1f
                         val steamAlpha = (sin(rise * PI).toFloat() * 0.16f).coerceIn(0f, 0.18f)
                         val startY = h * 0.56f - rise * h * 0.22f
@@ -215,11 +222,11 @@ fun NycFullScreenBackdrop(
                     drawCircle(
                         brush = Brush.radialGradient(
                             colors = listOf(Color(0xFF00C875).copy(alpha = globePulse), Color.Transparent),
-                            center = Offset(w * 0.85f + animatedPan * 0.3f, h * 0.26f),
+                            center = Offset(w * 0.85f + animatedPan.value * 0.3f, h * 0.26f),
                             radius = 90f
                         ),
                         radius = 90f,
-                        center = Offset(w * 0.85f + animatedPan * 0.3f, h * 0.26f)
+                        center = Offset(w * 0.85f + animatedPan.value * 0.3f, h * 0.26f)
                     )
                 }
 
@@ -235,11 +242,11 @@ fun NycFullScreenBackdrop(
                         drawCircle(
                             brush = Brush.radialGradient(
                                 colors = listOf(Color(0xFFFFE082).copy(alpha = twinkle), Color.Transparent),
-                                center = Offset(w * fx + animatedPan * 0.3f, h * fy),
+                                center = Offset(w * fx + animatedPan.value * 0.3f, h * fy),
                                 radius = 34f
                             ),
                             radius = 34f,
-                            center = Offset(w * fx + animatedPan * 0.3f, h * fy)
+                            center = Offset(w * fx + animatedPan.value * 0.3f, h * fy)
                         )
                     }
                 }

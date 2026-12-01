@@ -1,6 +1,7 @@
 package com.example.data.remote
 
 import android.util.Log
+import com.example.data.local.UserPreferencesStore.InstallCredentials
 import com.example.data.repository.RemoteSyncPort
 import com.example.model.LessonProgressSummary
 import kotlinx.coroutines.CancellationException
@@ -16,12 +17,12 @@ import java.util.concurrent.TimeUnit
  *
  * @param baseUrl from BuildConfig.SYNC_BASE_URL (root .env); 10.0.2.2 is the emulator's host alias.
  * @param apiKey shared secret from BuildConfig.SYNC_API_KEY; must match backend API_KEY.
- * @param userIdProvider per-install UUID that scopes progress on the server.
+ * @param credentialsProvider per-install id + secret token that scope progress on the server.
  */
 class PostgresSyncPort(
     baseUrl: String,
     private val apiKey: String,
-    private val userIdProvider: suspend () -> String
+    private val credentialsProvider: suspend () -> InstallCredentials
 ) : RemoteSyncPort {
 
     override val isRemoteConnected: Boolean = apiKey.isNotBlank()
@@ -44,7 +45,8 @@ class PostgresSyncPort(
         if (!isRemoteConnected) return false
         return withContext(Dispatchers.IO) {
             try {
-                val response = api.syncProgress(apiKey, userIdProvider(), progress.toSyncRequest())
+                val creds = credentialsProvider()
+                val response = api.syncProgress(apiKey, creds.userId, creds.token, progress.toSyncRequest())
                 if (!response.isSuccessful) {
                     Log.e(TAG, "Failed to sync: ${response.code()}")
                 }
@@ -62,7 +64,8 @@ class PostgresSyncPort(
         if (!isRemoteConnected) return null
         return withContext(Dispatchers.IO) {
             try {
-                val response = api.getCatalog(apiKey, userIdProvider())
+                val creds = credentialsProvider()
+                val response = api.getCatalog(apiKey, creds.userId, creds.token)
                 if (!response.isSuccessful) {
                     Log.e(TAG, "Catalog request failed: ${response.code()}")
                 }
