@@ -34,6 +34,12 @@ object AppModule {
     fun provideLessonProgressDao(db: AppDatabase): LessonProgressDao = db.lessonProgressDao()
 
     @Provides
+    fun provideMistakeDao(db: AppDatabase): com.example.data.local.MistakeDao = db.mistakeDao()
+
+    @Provides
+    fun provideActivityDao(db: AppDatabase): com.example.data.local.ActivityDao = db.activityDao()
+
+    @Provides
     @Singleton
     fun providePreferencesStore(@ApplicationContext context: Context): UserPreferencesStore =
         UserPreferencesStore(context)
@@ -53,8 +59,10 @@ object AppModule {
     fun provideRepository(
         dao: LessonProgressDao,
         preferencesStore: UserPreferencesStore,
-        remoteSyncPort: RemoteSyncPort
-    ): HablaYaRepository = HablaYaRepository(dao, preferencesStore, remoteSyncPort)
+        remoteSyncPort: RemoteSyncPort,
+        mistakeDao: com.example.data.local.MistakeDao,
+        activityDao: com.example.data.local.ActivityDao
+    ): HablaYaRepository = HablaYaRepository(dao, preferencesStore, remoteSyncPort, mistakeDao, activityDao)
 
     @Provides
     @Singleton

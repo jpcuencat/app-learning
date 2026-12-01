@@ -113,6 +113,10 @@ import com.example.domain.StreakStatus
 import com.example.ui.components.HyProgressRing
 import com.example.ui.components.HyStatPill
 import com.example.ui.screens.home.LearningPathMap
+import com.example.ui.screens.home.DailyReviewCard
+import com.example.ui.screens.home.MistakesNotebookContent
+import com.example.domain.MistakeEntry
+import com.example.domain.ReviewItem
 import com.example.ui.theme.HySpacing
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.LaunchedEffect
@@ -152,8 +156,14 @@ fun HomeScreen(
     onOpenVoiceComparison: () -> Unit,
     modifier: Modifier = Modifier,
     celebrateLessonId: String? = null,
-    onCelebrationShown: () -> Unit = {}
+    onCelebrationShown: () -> Unit = {},
+    reviewItems: List<ReviewItem> = emptyList(),
+    mistakes: List<MistakeEntry> = emptyList(),
+    onStartReview: () -> Unit = {},
+    onPracticeMistakes: () -> Unit = {},
+    onDeleteMistake: (String) -> Unit = {}
 ) {
+    var showNotebook by rememberSaveable { mutableStateOf(false) }
     var inspectedLessonId by rememberSaveable { mutableStateOf<String?>(null) }
     var showPhraseDeckSheet by rememberSaveable { mutableStateOf(false) }
 
@@ -213,6 +223,10 @@ fun HomeScreen(
                     onOpenVoiceComparison = onOpenVoiceComparison,
                     celebrateLessonId = celebrateLessonId,
                     onCelebrationShown = onCelebrationShown,
+                    reviewItems = reviewItems,
+                    mistakesCount = mistakes.size,
+                    onStartReview = onStartReview,
+                    onOpenNotebook = { showNotebook = true },
                     modifier = Modifier.weight(1.1f)
                 )
 
@@ -263,6 +277,10 @@ fun HomeScreen(
                 onOpenVoiceComparison = onOpenVoiceComparison,
                 celebrateLessonId = celebrateLessonId,
                 onCelebrationShown = onCelebrationShown,
+                reviewItems = reviewItems,
+                mistakesCount = mistakes.size,
+                onStartReview = onStartReview,
+                onOpenNotebook = { showNotebook = true },
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -292,6 +310,27 @@ fun HomeScreen(
                             .padding(start = 20.dp, end = 20.dp, bottom = 24.dp)
                     )
                 }
+            }
+        }
+
+        // Mistakes notebook sheet
+        if (showNotebook) {
+            val notebookSheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+            ModalBottomSheet(
+                onDismissRequest = { showNotebook = false },
+                sheetState = notebookSheetState,
+                containerColor = MaterialTheme.colorScheme.surface
+            ) {
+                MistakesNotebookContent(
+                    mistakes = mistakes,
+                    onPractice = {
+                        showNotebook = false
+                        onPracticeMistakes()
+                    },
+                    onPlay = onPlayPocketPhrase,
+                    onDelete = onDeleteMistake,
+                    modifier = Modifier.navigationBarsPadding().padding(bottom = 24.dp)
+                )
             }
         }
 
@@ -384,6 +423,10 @@ private fun MissionMapColumn(
     onOpenVoiceComparison: () -> Unit,
     celebrateLessonId: String?,
     onCelebrationShown: () -> Unit,
+    reviewItems: List<ReviewItem>,
+    mistakesCount: Int,
+    onStartReview: () -> Unit,
+    onOpenNotebook: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val today = SpacedRepetitionScheduler.currentEpochDay()
@@ -414,7 +457,17 @@ private fun MissionMapColumn(
             )
         }
 
-        // 2. Arcade Mini-Game Banner: Reto Relámpago 60s
+        // 2. Daily review: the reason to come back every day
+        item {
+            DailyReviewCard(
+                items = reviewItems,
+                mistakesCount = mistakesCount,
+                onStartReview = onStartReview,
+                onOpenNotebook = onOpenNotebook
+            )
+        }
+
+        // 3. Arcade Mini-Game Banner: Reto Relámpago 60s
         item {
             LightningBlitzBannerCard(
                 bestScore = preferences.blitzBestScore,
@@ -623,8 +676,8 @@ private fun PlayerGameHudHeader(
     }
 }
 
-/** Index of the learning-path item inside the home LazyColumn (HUD, blitz, levels, path). */
-private const val PATH_ITEM_INDEX = 3
+/** Index of the learning-path item inside the home LazyColumn (HUD, review, blitz, levels, path). */
+private const val PATH_ITEM_INDEX = 4
 
 /** Daily goal ring + streak message: the daily habit loop at a glance. */
 @Composable

@@ -60,7 +60,8 @@ data class PracticeSessionState(
     val inputMode: InputMode = InputMode.SPEAK,
     val typedAnswer: String = "",
     val isEditingTranscript: Boolean = false,
-    val showHint: Boolean = false,
+    /** 0 = no hint, 1..3 = progressive hint levels revealed on the current turn. */
+    val hintLevel: Int = 0,
     val showPartnerTranslation: Boolean = false,
     val feedback: TurnFeedback? = null,
     val isConsultingAiTutor: Boolean = false,
@@ -70,7 +71,8 @@ data class PracticeSessionState(
     val maxCombo: Int = 0,
     val sessionXp: Int = 0,
     val nycVibePercent: Int = 30,
-    val usedHintInSession: Boolean = false,
+    /** Deepest hint level used on any turn of this session (drives the star rating). */
+    val maxHintLevelInSession: Int = 0,
     val mistakesInSession: Int = 0,
     val hadMistakeOnCurrentTurn: Boolean = false,
     val characterMood: CharacterMood = CharacterMood.NEUTRAL,
@@ -90,12 +92,13 @@ data class PracticeSessionState(
     val isLastTurn: Boolean
         get() = turnIndex >= variant.turns.lastIndex
 
-    fun calculateStars(): Int {
-        var stars = 1
-        if (mistakesInSession <= 1) stars++
-        if (!usedHintInSession && mistakesInSession == 0) stars++
-        return stars.coerceIn(1, 3)
-    }
+    val showHint: Boolean
+        get() = hintLevel > 0
+
+    val usedHintInSession: Boolean
+        get() = maxHintLevelInSession > 0
+
+    fun calculateStars(): Int = com.example.domain.HintLadder.stars(mistakesInSession, maxHintLevelInSession)
 }
 
 /**
@@ -197,6 +200,19 @@ class HablaYaViewModel @Inject constructor(
         viewModelScope.launch {
             // Push pending progress whenever connectivity comes back.
             connectivity.isOnline.collect { online -> if (online) requestSync() }
+        }
+        viewModelScope.launch {
+            var listeningSince: Long? = null
+            dictationController.state.collect { dState ->
+                if (dState.isListening && listeningSince == null) {
+                    listeningSince = SystemClock.elapsedRealtime()
+                } else if (!dState.isListening && listeningSince != null) {
+                    // Cap one span at 60 s so a stuck recognizer can't inflate the stats.
+                    val spoken = (SystemClock.elapsedRealtime() - listeningSince!!).coerceAtMost(60_000L)
+                    listeningSince = null
+                    launch { repository.recordSpeakingTime(spoken) }
+                }
+            }
         }
         viewModelScope.launch {
             dictationController.state.collectLatest { dState ->
@@ -366,17 +382,26 @@ class HablaYaViewModel @Inject constructor(
         _sessionState.update { it?.copy(isEditingTranscript = editing) }
     }
 
-    fun toggleHint() {
+    /** Reveals the next hint level (keywords -> opening words -> full phrase). */
+    fun revealNextHint() {
         _sessionState.update { current ->
-            if (current == null) null
-            else {
-                val nextShow = !current.showHint
-                current.copy(
-                    showHint = nextShow,
-                    usedHintInSession = current.usedHintInSession || nextShow
-                )
-            }
+            if (current == null || current.hintLevel >= com.example.domain.HintLadder.MAX_LEVEL) return@update current
+            val next = current.hintLevel + 1
+            current.copy(
+                hintLevel = next,
+                maxHintLevelInSession = maxOf(current.maxHintLevelInSession, next)
+            )
         }
+    }
+
+    /** Slow replay of a short piece of a phrase ("Repetir solo esta parte"). */
+    fun playPhraseChunk(chunkEn: String) {
+        voiceCoach.speak(
+            textEn = chunkEn,
+            voiceProfile = currentVoiceProfile(),
+            slow = true,
+            tag = "phrase_chunk"
+        )
     }
 
     fun togglePartnerTranslation() {
@@ -481,6 +506,21 @@ class HablaYaViewModel @Inject constructor(
     }
 
     private fun applyEvaluationFeedback(feedback: TurnFeedback) {
+        val evaluatedSession = _sessionState.value
+        if (evaluatedSession != null && feedback.evaluatedText.isNotBlank()) {
+            viewModelScope.launch {
+                repository.recordPhraseAttempt(spoken = evaluatedSession.inputMode == InputMode.SPEAK)
+                if (feedback.outcome != EvaluationOutcome.PASSED) {
+                    // Keep the missed phrase, with its corrected version, for targeted practice.
+                    repository.recordMistake(
+                        turn = evaluatedSession.currentTurn,
+                        lessonId = evaluatedSession.lesson.id,
+                        userAnswerEn = feedback.evaluatedText,
+                        correctEn = evaluatedSession.currentTurn.modelExampleEn
+                    )
+                }
+            }
+        }
         var reactionToSpeak: String? = null
         _sessionState.update { current ->
             if (current == null) return@update null
@@ -489,7 +529,8 @@ class HablaYaViewModel @Inject constructor(
                     val nextCombo = if (current.hadMistakeOnCurrentTurn) 1 else current.comboCount + 1
                     val multiplier = nextCombo.coerceAtMost(3)
                     val baseTurnXp = if (current.lesson.isBossMission) 35 else 25
-                    val gainedXp = baseTurnXp + (multiplier - 1) * 10
+                    val gainedXp = (baseTurnXp + (multiplier - 1) * 10 -
+                        com.example.domain.HintLadder.xpPenalty(current.hintLevel)).coerceAtLeast(5)
                     val nextVibe = (current.nycVibePercent + 24).coerceAtMost(100)
                     val reaction = when {
                         nextCombo >= 3 -> "¡Racha NYC x$nextCombo! Sonó como un local"
@@ -641,7 +682,7 @@ class HablaYaViewModel @Inject constructor(
                 turnIndex = nextIdx,
                 typedAnswer = "",
                 isEditingTranscript = false,
-                showHint = false,
+                hintLevel = 0,
                 showPartnerTranslation = false,
                 feedback = null,
                 isConsultingAiTutor = false,

@@ -47,7 +47,9 @@ data class CompletionResult(
 class HablaYaRepository(
     private val progressDao: LessonProgressDao,
     private val preferencesStore: UserPreferencesStore,
-    private val remoteSyncPort: RemoteSyncPort = LocalFirstSyncPort()
+    private val remoteSyncPort: RemoteSyncPort = LocalFirstSyncPort(),
+    private val mistakeDao: com.example.data.local.MistakeDao,
+    private val activityDao: com.example.data.local.ActivityDao
 ) {
     /** Serializes read-modify-write cycles on lesson progress (e.g. rapid double taps). */
     private val progressMutex = Mutex()
@@ -90,6 +92,74 @@ class HablaYaRepository(
         }
 
     val pendingSyncCountFlow: Flow<Int> = progressDao.observePendingSyncCount()
+
+    // --- Mistakes notebook -------------------------------------------------------------
+
+    val mistakesFlow: Flow<List<com.example.domain.MistakeEntry>> =
+        mistakeDao.observeAll().map { rows -> rows.map { it.toDomain() } }
+
+    /** Saves (or refreshes) a phrase the learner missed, with the corrected version. */
+    suspend fun recordMistake(
+        turn: com.example.model.ConversationTurn,
+        lessonId: String,
+        userAnswerEn: String,
+        correctEn: String
+    ) {
+        val now = System.currentTimeMillis()
+        val existing = mistakeDao.get(turn.id)
+        mistakeDao.upsert(
+            com.example.data.local.MistakeEntity(
+                turnId = turn.id,
+                lessonId = lessonId,
+                taskEs = turn.taskInstructionEs,
+                partnerLineEn = turn.partnerLineEn,
+                userAnswerEn = userAnswerEn,
+                correctEn = correctEn,
+                createdAtMillis = existing?.createdAtMillis ?: now,
+                updatedAtMillis = now,
+                timesWrong = (existing?.timesWrong ?: 0) + 1,
+                timesCorrect = 0
+            )
+        )
+    }
+
+    /** A mistake leaves the notebook after being answered correctly twice in a row. */
+    suspend fun recordMistakePractice(turnId: String, correct: Boolean) {
+        val existing = mistakeDao.get(turnId) ?: return
+        if (correct) {
+            val streak = existing.timesCorrect + 1
+            if (streak >= MISTAKE_MASTERY_STREAK) mistakeDao.delete(turnId)
+            else mistakeDao.upsert(existing.copy(timesCorrect = streak, updatedAtMillis = System.currentTimeMillis()))
+        } else {
+            mistakeDao.upsert(
+                existing.copy(
+                    timesWrong = existing.timesWrong + 1,
+                    timesCorrect = 0,
+                    updatedAtMillis = System.currentTimeMillis()
+                )
+            )
+        }
+    }
+
+    suspend fun deleteMistake(turnId: String) = mistakeDao.delete(turnId)
+
+    // --- Daily activity (weekly summary) ----------------------------------------------
+
+    fun activitySinceFlow(fromEpochDay: Long): Flow<List<com.example.domain.DailyActivity>> =
+        activityDao.observeSince(fromEpochDay).map { rows -> rows.map { it.toDomain() } }
+
+    suspend fun recordPhraseAttempt(spoken: Boolean, todayEpochDay: Long = SpacedRepetitionScheduler.currentEpochDay()) =
+        activityDao.add(todayEpochDay, phrases = 1, spoken = if (spoken) 1 else 0, speakingMillis = 0, xp = 0)
+
+    suspend fun recordSpeakingTime(millis: Long, todayEpochDay: Long = SpacedRepetitionScheduler.currentEpochDay()) {
+        if (millis > 0) activityDao.add(todayEpochDay, phrases = 0, spoken = 0, speakingMillis = millis, xp = 0)
+    }
+
+    /** XP from the daily review counts for the daily goal and streak like any other session. */
+    suspend fun recordReviewCompletion(xpEarned: Int, todayEpochDay: Long = SpacedRepetitionScheduler.currentEpochDay()) {
+        preferencesStore.recordGameRewards(xpEarned = xpEarned, todayEpochDay = todayEpochDay)
+        activityDao.add(todayEpochDay, phrases = 0, spoken = 0, speakingMillis = 0, xp = xpEarned)
+    }
 
     suspend fun saveTurnProgress(
         lessonId: String,
@@ -192,6 +262,7 @@ class HablaYaRepository(
             todayEpochDay = todayEpochDay,
             unlockedCardId = card?.id
         )
+        activityDao.add(todayEpochDay, phrases = 0, spoken = 0, speakingMillis = 0, xp = xpEarned)
 
         val variant = if (mode == SessionMode.PRACTICE) lesson.practice else lesson.review
         val nextDay = updated.nextReviewEpochDay ?: (todayEpochDay + 1L)
@@ -222,11 +293,18 @@ class HablaYaRepository(
             todayEpochDay = todayEpochDay,
             blitzScore = score
         )
+        activityDao.add(todayEpochDay, phrases = 0, spoken = 0, speakingMillis = 0, xp = xpEarned)
     }
 
     suspend fun clearAllProgress() {
         progressDao.clearAll()
+        mistakeDao.clearAll()
+        activityDao.clearAll()
         preferencesStore.resetGameStats()
+    }
+
+    private companion object {
+        const val MISTAKE_MASTERY_STREAK = 2
     }
 
     suspend fun setThemeMode(mode: ThemeMode) = preferencesStore.setThemeMode(mode)

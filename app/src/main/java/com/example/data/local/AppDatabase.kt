@@ -1,6 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
+import androidx.room.AutoMigration
 import androidx.room.Dao
 import androidx.room.Database
 import androidx.room.Entity
@@ -72,12 +73,17 @@ interface LessonProgressDao {
 }
 
 @Database(
-    entities = [LessonProgressEntity::class],
-    version = 2,
-    exportSchema = true
+    entities = [LessonProgressEntity::class, MistakeEntity::class, DailyActivityEntity::class],
+    version = 3,
+    exportSchema = true,
+    // v3 only adds tables (mistakes notebook, daily activity): Room generates the migration
+    // from the exported schemas, so existing progress is kept.
+    autoMigrations = [AutoMigration(from = 2, to = 3)]
 )
 abstract class AppDatabase : RoomDatabase() {
     abstract fun lessonProgressDao(): LessonProgressDao
+    abstract fun mistakeDao(): MistakeDao
+    abstract fun activityDao(): ActivityDao
 
     companion object {
         @Volatile

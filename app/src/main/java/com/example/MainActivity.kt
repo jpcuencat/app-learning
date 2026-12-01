@@ -72,6 +72,9 @@ import androidx.navigation.navDeepLink
 import dagger.hilt.android.AndroidEntryPoint
 import com.example.ui.viewmodel.BlitzViewModel
 import com.example.ui.viewmodel.VoiceComparisonViewModel
+import com.example.ui.viewmodel.ReviewViewModel
+import com.example.ui.viewmodel.ReviewSessionState
+import com.example.ui.screens.ReviewScreen
 import com.example.ai.configureAppCheck
 import com.example.data.LessonCatalog
 import com.example.model.SessionMode
@@ -116,6 +119,8 @@ class MainActivity : FragmentActivity() {
             val viewModel: HablaYaViewModel = hiltViewModel()
             val blitzViewModel: BlitzViewModel = hiltViewModel()
             val voiceViewModel: VoiceComparisonViewModel = hiltViewModel()
+            val reviewViewModel: ReviewViewModel = hiltViewModel()
+            val reviewSession by reviewViewModel.session.collectAsStateWithLifecycle()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
             val allLessons by viewModel.allLessons.collectAsStateWithLifecycle()
@@ -171,12 +176,15 @@ class MainActivity : FragmentActivity() {
                         // Keep the last non-null state so the *exiting* screen can still render
                         // its content while it animates out.
                         var lastBlitz by remember { mutableStateOf<BlitzGameState?>(null) }
+                        var lastReview by remember { mutableStateOf<ReviewSessionState?>(null) }
+                        reviewSession?.let { lastReview = it }
                         var lastSession by remember { mutableStateOf<PracticeSessionState?>(null) }
                         blitzState?.let { lastBlitz = it }
                         sessionState?.let { lastSession = it }
 
                         val rootScreen = when {
                             showOnboarding -> RootScreen.ONBOARDING
+                            reviewSession != null -> RootScreen.REVIEW
                             blitzState != null -> RootScreen.BLITZ
                             sessionState?.completionResult != null -> RootScreen.SUMMARY
                             sessionState != null -> RootScreen.PRACTICE
@@ -206,6 +214,24 @@ class MainActivity : FragmentActivity() {
                                 OnboardingScreen(
                                     onFinish = { level, goal -> viewModel.completeOnboarding(level, goal) },
                                     modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            screen == RootScreen.REVIEW && lastReview != null -> {
+                                ReviewScreen(
+                                    state = lastReview!!,
+                                    dictationState = dictationState,
+                                    isInlineSpeechSupported = reviewViewModel.isInlineSpeechSupported(),
+                                    onClose = { reviewViewModel.close() },
+                                    onSwitchMode = { reviewViewModel.switchInputMode(it) },
+                                    onInputChange = { reviewViewModel.updateInput(it) },
+                                    onStartDictation = { reviewViewModel.startDictation() },
+                                    onStopDictation = { reviewViewModel.stopDictation() },
+                                    onPlayContext = { reviewViewModel.playContext() },
+                                    onPlayTarget = { reviewViewModel.playTarget() },
+                                    onPlayChunk = { reviewViewModel.playChunk(it) },
+                                    onCheck = { reviewViewModel.check() },
+                                    onNext = { reviewViewModel.next() }
                                 )
                             }
 
@@ -254,7 +280,8 @@ class MainActivity : FragmentActivity() {
                                     onUpdateAnswerText = { text -> viewModel.updateAnswerText(text) },
                                     onAppendSpark = { spark -> viewModel.appendStarterSpark(spark) },
                                     onToggleEditTranscript = { edit -> viewModel.toggleEditTranscript(edit) },
-                                    onToggleHint = { viewModel.toggleHint() },
+                                    onRevealHint = { viewModel.revealNextHint() },
+                                    onPlayChunk = { viewModel.playPhraseChunk(it) },
                                     onTogglePartnerTranslation = { viewModel.togglePartnerTranslation() },
                                     onStartDictation = { viewModel.startDictation() },
                                     onStopDictation = { viewModel.stopDictation() },
@@ -276,6 +303,7 @@ class MainActivity : FragmentActivity() {
                                     viewModel = viewModel,
                                     blitzViewModel = blitzViewModel,
                                     voiceViewModel = voiceViewModel,
+                    reviewViewModel = reviewViewModel,
                                     allLessons = allLessons,
                                     isSyncing = isSyncing,
                                     preferences = preferences,
@@ -301,6 +329,7 @@ private enum class RootScreen(val depth: Int) {
     ONBOARDING(-1),
     TABS(0),
     PRACTICE(1),
+    REVIEW(1),
     BLITZ(1),
     SUMMARY(2)
 }
@@ -348,6 +377,7 @@ private fun MainTabbedShell(
     viewModel: HablaYaViewModel,
     blitzViewModel: BlitzViewModel,
     voiceViewModel: VoiceComparisonViewModel,
+    reviewViewModel: ReviewViewModel,
     allLessons: List<com.example.model.Lesson>,
     isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
@@ -402,6 +432,7 @@ private fun MainTabbedShell(
                     viewModel = viewModel,
                     blitzViewModel = blitzViewModel,
                     voiceViewModel = voiceViewModel,
+                    reviewViewModel = reviewViewModel,
                     allLessons = allLessons,
                     isSyncing = isSyncing,
                     preferences = preferences,
@@ -455,6 +486,7 @@ private fun MainTabbedShell(
                     viewModel = viewModel,
                     blitzViewModel = blitzViewModel,
                     voiceViewModel = voiceViewModel,
+                    reviewViewModel = reviewViewModel,
                     allLessons = allLessons,
                     isSyncing = isSyncing,
                     preferences = preferences,
@@ -485,6 +517,7 @@ private fun TabContentHost(
     viewModel: HablaYaViewModel,
     blitzViewModel: BlitzViewModel,
     voiceViewModel: VoiceComparisonViewModel,
+    reviewViewModel: ReviewViewModel,
     allLessons: List<com.example.model.Lesson>,
     isSyncing: Boolean,
     preferences: com.example.data.local.UserPreferences,
@@ -500,6 +533,8 @@ private fun TabContentHost(
 ) {
     val reducedMotion = rememberReducedMotion()
     val celebrateLessonId by viewModel.pendingPathCelebration.collectAsStateWithLifecycle()
+    val reviewQueue by reviewViewModel.dailyQueue.collectAsStateWithLifecycle()
+    val mistakes by reviewViewModel.mistakes.collectAsStateWithLifecycle()
     Column(modifier = modifier) {
     OfflineBanner(visible = !isOnline, pendingSyncCount = pendingSyncCount)
     val tabModifier = Modifier.fillMaxSize()
@@ -534,7 +569,12 @@ private fun TabContentHost(
             onOpenVoiceComparison = onNavigateToVoices,
             modifier = tabModifier,
             celebrateLessonId = celebrateLessonId,
-            onCelebrationShown = { viewModel.consumePathCelebration() }
+            onCelebrationShown = { viewModel.consumePathCelebration() },
+            reviewItems = reviewQueue,
+            mistakes = mistakes,
+            onStartReview = { reviewViewModel.start(onlyMistakes = false) },
+            onPracticeMistakes = { reviewViewModel.start(onlyMistakes = true) },
+            onDeleteMistake = { reviewViewModel.deleteMistake(it) }
         )
         }
 

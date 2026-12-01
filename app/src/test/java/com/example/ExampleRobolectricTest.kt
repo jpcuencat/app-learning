@@ -54,6 +54,23 @@ private class InMemoryLessonProgressDao : LessonProgressDao {
     }
 }
 
+private class InMemoryMistakeDao : com.example.data.local.MistakeDao {
+    private val store = MutableStateFlow<Map<String, com.example.data.local.MistakeEntity>>(emptyMap())
+    override fun observeAll() = store.map { it.values.sortedByDescending { m -> m.updatedAtMillis } }
+    override suspend fun get(turnId: String) = store.value[turnId]
+    override suspend fun upsert(entity: com.example.data.local.MistakeEntity) { store.value = store.value + (entity.turnId to entity) }
+    override suspend fun delete(turnId: String) { store.value = store.value - turnId }
+    override suspend fun clearAll() { store.value = emptyMap() }
+}
+
+private class InMemoryActivityDao : com.example.data.local.ActivityDao {
+    private val store = MutableStateFlow<Map<Long, com.example.data.local.DailyActivityEntity>>(emptyMap())
+    override fun observeSince(fromEpochDay: Long) = store.map { m -> m.values.filter { it.epochDay >= fromEpochDay }.sortedBy { it.epochDay } }
+    override suspend fun get(epochDay: Long) = store.value[epochDay]
+    override suspend fun upsert(entity: com.example.data.local.DailyActivityEntity) { store.value = store.value + (entity.epochDay to entity) }
+    override suspend fun clearAll() { store.value = emptyMap() }
+}
+
 /** Remote port whose availability can be toggled; records every snapshot it accepts. */
 private class FakeSyncPort(var online: Boolean) : RemoteSyncPort {
     val accepted = mutableListOf<LessonProgressSummary>()
@@ -73,8 +90,31 @@ class ExampleRobolectricTest {
     private fun repository(dao: LessonProgressDao, port: RemoteSyncPort) = HablaYaRepository(
         progressDao = dao,
         preferencesStore = UserPreferencesStore(ApplicationProvider.getApplicationContext()),
-        remoteSyncPort = port
+        remoteSyncPort = port,
+        mistakeDao = InMemoryMistakeDao(),
+        activityDao = InMemoryActivityDao()
     )
+
+    @Test
+    fun `mistake leaves the notebook after two correct answers in a row`() = runTest {
+        val mistakes = InMemoryMistakeDao()
+        val repo = HablaYaRepository(
+            progressDao = InMemoryLessonProgressDao(),
+            preferencesStore = UserPreferencesStore(ApplicationProvider.getApplicationContext()),
+            remoteSyncPort = FakeSyncPort(online = false),
+            mistakeDao = mistakes,
+            activityDao = InMemoryActivityDao()
+        )
+        val turn = com.example.data.LessonCatalog.initialLessons.first().practice.turns.first()
+        repo.recordMistake(turn, "l1", userAnswerEn = "tea", correctEn = turn.modelExampleEn)
+        repo.recordMistakePractice(turn.id, correct = true)
+        assertEquals(1, repo.mistakesFlow.first().single().timesCorrect)
+        repo.recordMistakePractice(turn.id, correct = false)
+        assertEquals(0, repo.mistakesFlow.first().single().timesCorrect)
+        repo.recordMistakePractice(turn.id, correct = true)
+        repo.recordMistakePractice(turn.id, correct = true)
+        assertTrue(repo.mistakesFlow.first().isEmpty())
+    }
 
     @Test
     fun `failed sync keeps progress pending and retries once backend is back`() = runTest {

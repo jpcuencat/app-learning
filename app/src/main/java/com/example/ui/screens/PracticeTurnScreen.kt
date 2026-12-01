@@ -31,6 +31,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -119,6 +120,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import com.example.ui.images.lessonImageRes
+import com.example.domain.HintLadder
+import com.example.domain.WordDiff
+import com.example.domain.WordStatus
+import com.example.model.ConversationTurn
 import com.example.ui.motion.reactOnChange
 import com.example.ui.motion.rememberHaptics
 import com.example.ui.motion.rememberReducedMotion
@@ -165,7 +170,8 @@ fun PracticeTurnScreen(
     onUpdateAnswerText: (String) -> Unit,
     onAppendSpark: (String) -> Unit,
     onToggleEditTranscript: (Boolean) -> Unit,
-    onToggleHint: () -> Unit,
+    onRevealHint: () -> Unit,
+    onPlayChunk: (String) -> Unit,
     onTogglePartnerTranslation: () -> Unit,
     onStartDictation: () -> Unit,
     onStopDictation: () -> Unit,
@@ -748,7 +754,10 @@ fun PracticeTurnScreen(
                                         modifier = Modifier
                                             .minimumInteractiveComponentSize()
                                             .clip(RoundedCornerShape(50))
-                                            .clickable(role = Role.Button) { onToggleHint() }
+                                            .clickable(
+                                                enabled = session.hintLevel < HintLadder.MAX_LEVEL,
+                                                role = Role.Button
+                                            ) { onRevealHint() }
                                             .testTag("see_hint_button")
                                     ) {
                                         Row(
@@ -763,7 +772,12 @@ fun PracticeTurnScreen(
                                                 modifier = Modifier.size(15.dp)
                                             )
                                             Text(
-                                                text = if (session.showHint) "Ocultar" else "Ver pista",
+                                                text = when (session.hintLevel) {
+                                                    0 -> "Pista"
+                                                    1 -> "Más ayuda · ${HintLadder.costLabelEs(2)}"
+                                                    2 -> "Ver frase · ${HintLadder.costLabelEs(3)}"
+                                                    else -> "Pista completa"
+                                                },
                                                 style = MaterialTheme.typography.labelSmall,
                                                 color = Color.White,
                                                 fontWeight = FontWeight.Bold
@@ -777,19 +791,11 @@ fun PracticeTurnScreen(
                                     enter = fadeIn() + expandVertically(),
                                     exit = fadeOut()
                                 ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(12.dp),
-                                        color = NycAmber.copy(alpha = 0.16f),
-                                        border = BorderStroke(1.dp, NycAmber.copy(alpha = 0.4f)),
-                                        modifier = Modifier.fillMaxWidth()
-                                    ) {
-                                        Text(
-                                            text = "Pista: ${turn.hintEs}",
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(10.dp)
-                                        )
-                                    }
+                                    HintLadderPanel(
+                                        turn = turn,
+                                        level = session.hintLevel,
+                                        onPlayFullPhrase = { onPlayModelExample(turn.modelExampleEn) }
+                                    )
                                 }
 
                                 // Translucent Hablar / Escribir Pills
@@ -967,8 +973,10 @@ fun PracticeTurnScreen(
                         lastFeedback?.let { shown ->
                             NycGlassFeedbackCard(
                                 feedback = shown,
+                                targetEn = turn.modelExampleEn,
                                 isOnline = isOnline,
                                 onPlayExample = { onPlayModelExample(shown.modelExampleEn) },
+                                onPlayChunk = onPlayChunk,
                                 onConsultAiTutor = onConsultAiTutor
                             )
                         }
@@ -1044,6 +1052,129 @@ private fun TypewriterText(
         style = style,
         modifier = modifier.clearAndSetSemantics { contentDescription = fullText }
     )
+}
+
+/** Revealed hint levels, stacked so the learner sees how much help they asked for. */
+@Composable
+private fun HintLadderPanel(turn: ConversationTurn, level: Int, onPlayFullPhrase: () -> Unit) {
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = NycAmber.copy(alpha = 0.16f),
+        border = BorderStroke(1.dp, NycAmber.copy(alpha = 0.4f)),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            HintRow(step = 1, text = HintLadder.keywordsHint(turn))
+            if (level >= 2) HintRow(step = 2, text = HintLadder.openingHint(turn))
+            if (level >= 3) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box(modifier = Modifier.weight(1f)) {
+                        HintRow(step = 3, text = turn.modelExampleEn)
+                    }
+                    IconButton(onClick = onPlayFullPhrase) {
+                        Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = "Escuchar la frase completa", tint = NycAmber)
+                    }
+                }
+                Text(
+                    text = turn.hintEs,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = Color.White.copy(alpha = 0.78f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HintRow(step: Int, text: String) {
+    Column {
+        Text(
+            text = "${step}. ${HintLadder.labelEs(step)}",
+            style = MaterialTheme.typography.labelSmall,
+            color = NycAmber,
+            fontWeight = FontWeight.Bold
+        )
+        Text(text = text, style = MaterialTheme.typography.bodyMedium, color = Color.White)
+    }
+}
+
+/**
+ * The reference phrase with each word marked: said (green), missing (dashed, tappable to hear
+ * it slowly) and extra words the learner added (struck through).
+ */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun WordByWordComparison(saidEn: String, targetEn: String, onPlayChunk: (String) -> Unit) {
+    val tokens = remember(saidEn, targetEn) { WordDiff.align(saidEn, targetEn) }
+    val chunks = remember(saidEn, targetEn) { WordDiff.missingChunks(saidEn, targetEn) }
+    if (tokens.none { it.status != WordStatus.MATCH }) return
+    Surface(
+        shape = RoundedCornerShape(12.dp),
+        color = Color.White.copy(alpha = 0.07f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(modifier = Modifier.padding(10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Palabra por palabra", style = MaterialTheme.typography.labelSmall, color = NycTeal)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.semantics(mergeDescendants = true) {
+                    contentDescription = buildString {
+                        val missing = tokens.filter { it.status == WordStatus.MISSING }.joinToString(" ") { it.text }
+                        val extra = tokens.filter { it.status == WordStatus.EXTRA }.joinToString(" ") { it.text }
+                        append("Frase modelo: $targetEn.")
+                        if (missing.isNotBlank()) append(" Te faltó: $missing.")
+                        if (extra.isNotBlank()) append(" Sobró: $extra.")
+                    }
+                }
+            ) {
+                tokens.forEach { token ->
+                    val (bg, fg, deco) = when (token.status) {
+                        WordStatus.MATCH -> Triple(NycEmerald.copy(alpha = 0.22f), Color.White, null)
+                        WordStatus.MISSING -> Triple(Color.Transparent, NycAmber, null)
+                        WordStatus.EXTRA -> Triple(Color(0x33FF7B7B), Color(0xFFFFB4B4), androidx.compose.ui.text.style.TextDecoration.LineThrough)
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(8.dp),
+                        color = bg,
+                        border = if (token.status == WordStatus.MISSING) BorderStroke(1.dp, NycAmber.copy(alpha = 0.8f)) else null
+                    ) {
+                        Text(
+                            text = if (token.status == WordStatus.MISSING) "＿ ${token.text}" else token.text,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = fg,
+                            textDecoration = deco,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
+                    }
+                }
+            }
+            if (chunks.isNotEmpty()) {
+                androidx.compose.foundation.layout.FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    chunks.forEach { chunk ->
+                        Surface(
+                            onClick = { onPlayChunk(chunk) },
+                            shape = RoundedCornerShape(50),
+                            color = NycAmber.copy(alpha = 0.18f),
+                            border = BorderStroke(1.dp, NycAmber.copy(alpha = 0.6f))
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(Icons.AutoMirrored.Filled.VolumeUp, contentDescription = null, tint = NycAmber, modifier = Modifier.size(16.dp))
+                                Text("Repetir: «$chunk»", style = MaterialTheme.typography.labelMedium, color = Color.White)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }
 
 /**
@@ -1892,8 +2023,10 @@ private fun NycStarterSparksRow(
 @Composable
 private fun NycGlassFeedbackCard(
     feedback: TurnFeedback,
+    targetEn: String,
     isOnline: Boolean,
     onPlayExample: () -> Unit,
+    onPlayChunk: (String) -> Unit,
     onConsultAiTutor: () -> Unit
 ) {
     val isPassed = feedback.outcome == EvaluationOutcome.PASSED
@@ -1966,6 +2099,15 @@ private fun NycGlassFeedbackCard(
                 style = MaterialTheme.typography.bodyMedium,
                 color = Color.White.copy(alpha = 0.94f)
             )
+
+            // Word-by-word comparison: shows *what* was off, not only *that* it was off.
+            if (!isPassed && feedback.evaluatedText.isNotBlank()) {
+                WordByWordComparison(
+                    saidEn = feedback.evaluatedText,
+                    targetEn = targetEn,
+                    onPlayChunk = onPlayChunk
+                )
+            }
 
             if (feedback.reusableTipEs.isNotBlank()) {
                 Surface(
