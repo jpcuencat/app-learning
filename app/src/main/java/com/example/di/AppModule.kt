@@ -66,7 +66,8 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun provideTutor(): OnlineTutorService = GeminiTutorService()
+    fun provideTutor(@ApplicationContext context: Context): OnlineTutorService =
+        GeminiTutorService(isAvailable = com.google.firebase.FirebaseApp.getApps(context).isNotEmpty())
 }
 
 /**

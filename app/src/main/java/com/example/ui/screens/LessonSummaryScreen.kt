@@ -76,7 +76,9 @@ fun LessonSummaryScreen(
     onPlayPhrase: (String) -> Unit,
     onTryVariant: () -> Unit,
     onReturnHome: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isOnline: Boolean = false,
+    onContinueTalking: (() -> Unit)? = null
 ) {
     BackHandler { onReturnHome() }
     val semantic = LocalSemanticColors.current
@@ -334,7 +336,7 @@ fun LessonSummaryScreen(
                     )
                     Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(
-                            text = "Habilidad practicada",
+                            text = "✅ Ahora puedes",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -383,6 +385,25 @@ fun LessonSummaryScreen(
             }
 
             Spacer(modifier = Modifier.height(4.dp))
+
+            // Optional free role-play with the online tutor (does not change stars).
+            if (onContinueTalking != null) {
+                androidx.compose.material3.FilledTonalButton(
+                    onClick = onContinueTalking,
+                    enabled = isOnline,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("continue_talking_button"),
+                    contentPadding = PaddingValues(vertical = 14.dp)
+                ) {
+                    Icon(Icons.Filled.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        if (isOnline) "Seguir hablando en la escena · beta"
+                        else "Seguir hablando · necesita conexión"
+                    )
+                }
+            }
 
             if (result.mode == SessionMode.PRACTICE) {
                 Button(

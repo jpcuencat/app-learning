@@ -17,15 +17,42 @@ import org.json.JSONObject
 private const val TAG = "GeminiTutorService"
 
 interface OnlineTutorService {
+    /** False when the AI backend is not configured (e.g. no google-services.json). */
+    val isAvailable: Boolean get() = true
+
     suspend fun evaluateResponse(
         lessonTitle: String,
         sceneGoal: String,
         turn: ConversationTurn,
         userAnswer: String
     ): Result<TurnFeedback>
+
+    /**
+     * Free role-play after the scripted turns. With an empty [history] it returns the
+     * partner's opening line; otherwise it replies to the learner's last message and adds a
+     * short coaching tip.
+     */
+    suspend fun continueConversation(
+        sceneGoalEs: String,
+        partnerRoleEs: String,
+        history: List<FreeTalkMessage>
+    ): Result<FreeTalkReply>
 }
 
-class GeminiTutorService : OnlineTutorService {
+data class FreeTalkMessage(val fromLearner: Boolean, val textEn: String)
+
+data class FreeTalkReply(
+    val replyEn: String,
+    /** Spanish coaching tip about the learner's last message (empty for the opener). */
+    val tipEs: String,
+    /** A more natural way to say the learner's last message, if it could be improved. */
+    val betterPhrasingEn: String?
+)
+
+class GeminiTutorService(
+    /** Whether a FirebaseApp exists in this process; without it every call fails. */
+    override val isAvailable: Boolean = true
+) : OnlineTutorService {
 
     private val evaluationSchema = Schema.obj(
         properties = mapOf(
@@ -53,6 +80,65 @@ class GeminiTutorService : OnlineTutorService {
                 responseSchema = evaluationSchema
             }
         )
+    }
+
+    private val freeTalkSchema = Schema.obj(
+        properties = mapOf(
+            "replyEn" to Schema.string(description = "Your next line in the role-play, in simple natural English (max 2 short sentences), staying in character and ending with something the learner can answer."),
+            "tipEs" to Schema.string(description = "One short, encouraging coaching tip in Spanish about the learner's last message. Empty string if there is no learner message yet."),
+            "betterPhrasingEn" to Schema.string(description = "A more natural English version of the learner's last message, or an empty string if it was already natural or there is no learner message.")
+        )
+    )
+
+    private val freeTalkModel by lazy {
+        Firebase.ai.generativeModel(
+            modelName = "gemini-3.8-flash",
+            generationConfig = generationConfig {
+                responseMimeType = "application/json"
+                responseSchema = freeTalkSchema
+            }
+        )
+    }
+
+    override suspend fun continueConversation(
+        sceneGoalEs: String,
+        partnerRoleEs: String,
+        history: List<FreeTalkMessage>
+    ): Result<FreeTalkReply> {
+        val prompt = buildString {
+            appendLine("Estás haciendo un role-play para practicar inglés cotidiano con un hispanohablante (nivel A1-B1).")
+            appendLine("Tu personaje: $partnerRoleEs, en Nueva York.")
+            appendLine("Situación: $sceneGoalEs. El estudiante ya completó la parte guiada; ahora conversen libremente sobre la misma escena.")
+            appendLine("Usa frases cortas y claras. No cambies de tema. No uses español en replyEn.")
+            appendLine()
+            if (history.isEmpty()) {
+                appendLine("Empieza tú con una pregunta natural que continúe la escena.")
+            } else {
+                appendLine("Conversación hasta ahora:")
+                history.forEach { m -> appendLine((if (m.fromLearner) "Estudiante: " else "Tú: ") + m.textEn) }
+                appendLine()
+                appendLine("Responde al último mensaje del estudiante y da un consejo breve en español.")
+            }
+        }
+        return try {
+            val response = withTimeout(30_000L) { freeTalkModel.generateContent(prompt) }
+            val json = JSONObject(response.text ?: return Result.failure(IllegalStateException("Respuesta vacía")))
+            Result.success(
+                FreeTalkReply(
+                    replyEn = json.optString("replyEn").ifBlank { return Result.failure(IllegalStateException("Sin respuesta")) },
+                    tipEs = json.optString("tipEs"),
+                    betterPhrasingEn = json.optString("betterPhrasingEn").takeIf { it.isNotBlank() }
+                )
+            )
+        } catch (e: TimeoutCancellationException) {
+            Log.e(TAG, "Free talk timed out", e)
+            Result.failure(e)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Free talk failed", e)
+            Result.failure(e)
+        }
     }
 
     override suspend fun evaluateResponse(

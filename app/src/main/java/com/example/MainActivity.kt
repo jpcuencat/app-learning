@@ -27,6 +27,10 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Explore
+import androidx.compose.material.icons.filled.Insights
+import androidx.compose.material.icons.outlined.Insights
+import com.example.ui.screens.ProgressScreen
+import com.example.ui.viewmodel.ProgressViewModel
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.outlined.Explore
@@ -75,6 +79,9 @@ import com.example.ui.viewmodel.VoiceComparisonViewModel
 import com.example.ui.viewmodel.ReviewViewModel
 import com.example.ui.viewmodel.ReviewSessionState
 import com.example.ui.screens.ReviewScreen
+import com.example.ui.screens.FreeTalkScreen
+import com.example.ui.viewmodel.FreeTalkViewModel
+import com.example.ui.viewmodel.FreeTalkState
 import com.example.ai.configureAppCheck
 import com.example.data.LessonCatalog
 import com.example.model.SessionMode
@@ -100,6 +107,7 @@ private enum class TopDestination(
     val unselectedIcon: ImageVector
 ) {
     HOME("home", "Mapa", Icons.Filled.Explore, Icons.Outlined.Explore),
+    PROGRESS("progress", "Progreso", Icons.Filled.Insights, Icons.Outlined.Insights),
     VOICES("voices", "Voces", Icons.Filled.GraphicEq, Icons.Outlined.GraphicEq),
     SETTINGS("settings", "Ajustes", Icons.Filled.Settings, Icons.Outlined.Settings)
 }
@@ -121,6 +129,8 @@ class MainActivity : FragmentActivity() {
             val voiceViewModel: VoiceComparisonViewModel = hiltViewModel()
             val reviewViewModel: ReviewViewModel = hiltViewModel()
             val reviewSession by reviewViewModel.session.collectAsStateWithLifecycle()
+            val freeTalkViewModel: FreeTalkViewModel = hiltViewModel()
+            val freeTalk by freeTalkViewModel.state.collectAsStateWithLifecycle()
             val preferences by viewModel.preferences.collectAsStateWithLifecycle()
             val progressMap by viewModel.progressMap.collectAsStateWithLifecycle()
             val allLessons by viewModel.allLessons.collectAsStateWithLifecycle()
@@ -177,6 +187,8 @@ class MainActivity : FragmentActivity() {
                         // its content while it animates out.
                         var lastBlitz by remember { mutableStateOf<BlitzGameState?>(null) }
                         var lastReview by remember { mutableStateOf<ReviewSessionState?>(null) }
+                        var lastFreeTalk by remember { mutableStateOf<FreeTalkState?>(null) }
+                        freeTalk?.let { lastFreeTalk = it }
                         reviewSession?.let { lastReview = it }
                         var lastSession by remember { mutableStateOf<PracticeSessionState?>(null) }
                         blitzState?.let { lastBlitz = it }
@@ -185,6 +197,7 @@ class MainActivity : FragmentActivity() {
                         val rootScreen = when {
                             showOnboarding -> RootScreen.ONBOARDING
                             reviewSession != null -> RootScreen.REVIEW
+                            freeTalk != null -> RootScreen.FREE_TALK
                             blitzState != null -> RootScreen.BLITZ
                             sessionState?.completionResult != null -> RootScreen.SUMMARY
                             sessionState != null -> RootScreen.PRACTICE
@@ -214,6 +227,22 @@ class MainActivity : FragmentActivity() {
                                 OnboardingScreen(
                                     onFinish = { level, goal -> viewModel.completeOnboarding(level, goal) },
                                     modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
+                            screen == RootScreen.FREE_TALK && lastFreeTalk != null -> {
+                                FreeTalkScreen(
+                                    state = lastFreeTalk!!,
+                                    dictationState = dictationState,
+                                    isInlineSpeechSupported = freeTalkViewModel.isInlineSpeechSupported(),
+                                    onClose = { freeTalkViewModel.close() },
+                                    onInputChange = { freeTalkViewModel.updateInput(it) },
+                                    onSwitchMode = { freeTalkViewModel.switchInputMode(it) },
+                                    onStartDictation = { freeTalkViewModel.startDictation() },
+                                    onStopDictation = { freeTalkViewModel.stopDictation() },
+                                    onSend = { freeTalkViewModel.send() },
+                                    onRetry = { freeTalkViewModel.retry() },
+                                    onPlayLine = { freeTalkViewModel.playLine(it) }
                                 )
                             }
 
@@ -262,7 +291,13 @@ class MainActivity : FragmentActivity() {
                                             resumeSavedTurn = false
                                         )
                                     },
-                                    onReturnHome = { viewModel.closeSession() }
+                                    onReturnHome = { viewModel.closeSession() },
+                                    isOnline = isOnline,
+                                    onContinueTalking = if (freeTalkViewModel.isTutorAvailable) {
+                                        { freeTalkViewModel.start(activeSession.lesson, activeSession.mode) }
+                                    } else {
+                                        null
+                                    }
                                 )
                             }
 
@@ -331,7 +366,8 @@ private enum class RootScreen(val depth: Int) {
     PRACTICE(1),
     REVIEW(1),
     BLITZ(1),
-    SUMMARY(2)
+    SUMMARY(2),
+    FREE_TALK(3)
 }
 
 /** Animated, screen-reader-announced banner shown while the device has no connectivity. */
@@ -576,6 +612,12 @@ private fun TabContentHost(
             onPracticeMistakes = { reviewViewModel.start(onlyMistakes = true) },
             onDeleteMistake = { reviewViewModel.deleteMistake(it) }
         )
+        }
+
+        composable(TopDestination.PROGRESS.route, deepLinks = TopDestination.PROGRESS.deepLinks()) {
+            val progressViewModel: ProgressViewModel = hiltViewModel()
+            val progressState by progressViewModel.state.collectAsStateWithLifecycle()
+            ProgressScreen(state = progressState, modifier = tabModifier)
         }
 
         composable(TopDestination.VOICES.route, deepLinks = TopDestination.VOICES.deepLinks()) {
