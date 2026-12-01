@@ -234,4 +234,10 @@ class HablaYaRepository(
 
     suspend fun setReminderHour(hour: Int) =
         preferencesStore.setReminderHour(hour)
+
+    suspend fun completeOnboarding(dailyGoalXp: Int) =
+        preferencesStore.completeOnboarding(dailyGoalXp)
+
+    suspend fun setDailyGoalXp(goalXp: Int) =
+        preferencesStore.setDailyGoalXp(goalXp)
 }

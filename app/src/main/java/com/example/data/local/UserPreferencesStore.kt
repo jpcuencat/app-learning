@@ -35,7 +35,12 @@ data class UserPreferences(
     val currentStreakDays: Int = 0,
     val lastPlayEpochDay: Long = -1L,
     val blitzBestScore: Int = 0,
-    val unlockedPhraseIds: Set<String> = emptySet()
+    val unlockedPhraseIds: Set<String> = emptySet(),
+    val dailyXp: Int = 0,
+    val dailyXpEpochDay: Long = -1L,
+    val dailyGoalXp: Int = com.example.domain.HabitTracker.DEFAULT_DAILY_GOAL_XP,
+    /** Defaults to true so the in-memory default never flashes onboarding before DataStore loads. */
+    val onboardingCompleted: Boolean = true
 )
 
 class UserPreferencesStore(private val context: Context) {
@@ -54,6 +59,10 @@ class UserPreferencesStore(private val context: Context) {
         val BLITZ_BEST_SCORE = intPreferencesKey("blitz_best_score")
         val UNLOCKED_PHRASE_IDS = stringSetPreferencesKey("unlocked_phrase_ids")
         val INSTALL_ID = stringPreferencesKey("install_id")
+        val DAILY_XP = intPreferencesKey("daily_xp")
+        val DAILY_XP_DAY = longPreferencesKey("daily_xp_epoch_day")
+        val DAILY_GOAL_XP = intPreferencesKey("daily_goal_xp")
+        val ONBOARDING_DONE = booleanPreferencesKey("onboarding_done")
         val INSTALL_TOKEN = stringPreferencesKey("install_token")
     }
 
@@ -100,7 +109,12 @@ class UserPreferencesStore(private val context: Context) {
             currentStreakDays = prefs[Keys.STREAK_DAYS] ?: 0,
             lastPlayEpochDay = prefs[Keys.LAST_PLAY_EPOCH_DAY] ?: -1L,
             blitzBestScore = prefs[Keys.BLITZ_BEST_SCORE] ?: 0,
-            unlockedPhraseIds = prefs[Keys.UNLOCKED_PHRASE_IDS] ?: emptySet()
+            unlockedPhraseIds = prefs[Keys.UNLOCKED_PHRASE_IDS] ?: emptySet(),
+            dailyXp = prefs[Keys.DAILY_XP] ?: 0,
+            dailyXpEpochDay = prefs[Keys.DAILY_XP_DAY] ?: -1L,
+            dailyGoalXp = prefs[Keys.DAILY_GOAL_XP] ?: com.example.domain.HabitTracker.DEFAULT_DAILY_GOAL_XP,
+            // Existing installs that already earned XP skip onboarding.
+            onboardingCompleted = prefs[Keys.ONBOARDING_DONE] ?: ((prefs[Keys.TOTAL_XP] ?: 0) > 0)
         )
     }
 
@@ -149,6 +163,14 @@ class UserPreferencesStore(private val context: Context) {
             prefs[Keys.STREAK_DAYS] = newStreak
             prefs[Keys.LAST_PLAY_EPOCH_DAY] = todayEpochDay
 
+            prefs[Keys.DAILY_XP] = com.example.domain.HabitTracker.accumulateDailyXp(
+                previousXp = prefs[Keys.DAILY_XP] ?: 0,
+                previousDay = prefs[Keys.DAILY_XP_DAY] ?: -1L,
+                todayEpochDay = todayEpochDay,
+                xpEarned = xpEarned
+            )
+            prefs[Keys.DAILY_XP_DAY] = todayEpochDay
+
             if (unlockedCardId != null) {
                 val currentCards = prefs[Keys.UNLOCKED_PHRASE_IDS] ?: emptySet()
                 prefs[Keys.UNLOCKED_PHRASE_IDS] = currentCards + unlockedCardId
@@ -170,6 +192,19 @@ class UserPreferencesStore(private val context: Context) {
             prefs[Keys.LAST_PLAY_EPOCH_DAY] = -1L
             prefs[Keys.BLITZ_BEST_SCORE] = 0
             prefs[Keys.UNLOCKED_PHRASE_IDS] = emptySet()
+            prefs[Keys.DAILY_XP] = 0
+            prefs[Keys.DAILY_XP_DAY] = -1L
         }
+    }
+
+    suspend fun completeOnboarding(dailyGoalXp: Int) {
+        context.userPrefsDataStore.edit { prefs ->
+            prefs[Keys.DAILY_GOAL_XP] = dailyGoalXp
+            prefs[Keys.ONBOARDING_DONE] = true
+        }
+    }
+
+    suspend fun setDailyGoalXp(goalXp: Int) {
+        context.userPrefsDataStore.edit { it[Keys.DAILY_GOAL_XP] = goalXp }
     }
 }

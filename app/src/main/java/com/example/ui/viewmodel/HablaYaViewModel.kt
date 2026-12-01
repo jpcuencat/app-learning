@@ -197,6 +197,17 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
     private val _isLockResolved = MutableStateFlow(false)
     val isLockResolved: StateFlow<Boolean> = _isLockResolved.asStateFlow()
 
+    /**
+     * Lesson whose completion should be celebrated on the map (unlock pop + auto-scroll) the
+     * next time Home is shown. Consumed once by the UI.
+     */
+    private val _pendingPathCelebration = MutableStateFlow<String?>(null)
+    val pendingPathCelebration: StateFlow<String?> = _pendingPathCelebration.asStateFlow()
+
+    /** Resolved together with the lock state, so first launch never flashes the home screen. */
+    private val _showOnboarding = MutableStateFlow(false)
+    val showOnboarding: StateFlow<Boolean> = _showOnboarding.asStateFlow()
+
     private var backgroundedAtMillis: Long? = null
     private var blitzTimerJob: Job? = null
     private var tutorJob: Job? = null
@@ -243,6 +254,7 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
             if (prefs.biometricLockEnabled) {
                 _isUnlocked.value = false
             }
+            _showOnboarding.value = !prefs.onboardingCompleted
             _isLockResolved.value = true
         }
         runCatching {
@@ -285,6 +297,20 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
 
     fun unlockApp() {
         _isUnlocked.value = true
+    }
+
+    fun consumePathCelebration() {
+        _pendingPathCelebration.value = null
+    }
+
+    fun completeOnboarding(level: CefrLevel, dailyGoalXp: Int) {
+        _showOnboarding.value = false
+        _selectedLevel.value = level
+        viewModelScope.launch { repository.completeOnboarding(dailyGoalXp) }
+    }
+
+    fun setDailyGoalXp(goalXp: Int) {
+        viewModelScope.launch { repository.setDailyGoalXp(goalXp) }
     }
 
     /** Called when the activity stops (app sent to background or another app on top). */
@@ -733,6 +759,9 @@ class HablaYaViewModel(application: Application) : AndroidViewModel(application)
                     fallbackLesson = session.lesson
                 )
                 _sessionState.update { it?.copy(completionResult = result) }
+                if (session.mode == SessionMode.PRACTICE) {
+                    _pendingPathCelebration.value = result.lesson.id
+                }
                 requestSync()
 
                 val prefs = preferences.value

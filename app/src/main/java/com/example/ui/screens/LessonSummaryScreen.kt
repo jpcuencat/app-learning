@@ -43,7 +43,23 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import com.example.ui.components.ConfettiBurst
+import com.example.ui.motion.rememberHaptics
+import com.example.ui.motion.rememberReducedMotion
+import com.example.ui.theme.HyMotion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -64,6 +80,28 @@ fun LessonSummaryScreen(
 ) {
     BackHandler { onReturnHome() }
     val semantic = LocalSemanticColors.current
+
+    // Celebration choreography: trophy pops, stars land one by one (with a haptic tick each),
+    // then XP counts up. Everything is static when the system disables animations.
+    val reduced = rememberReducedMotion()
+    val haptics = rememberHaptics()
+    val trophyScale = remember { Animatable(if (reduced) 1f else 0.3f) }
+    val starScales = remember { List(3) { Animatable(if (reduced) 1f else 0f) } }
+    var xpShown by remember { mutableIntStateOf(if (reduced) result.xpEarned else 0) }
+    LaunchedEffect(result) {
+        if (reduced) return@LaunchedEffect
+        launch { trophyScale.animateTo(1f, HyMotion.bouncy()) }
+        delay(HyMotion.MEDIUM_MS.toLong())
+        starScales.forEachIndexed { idx, scale ->
+            if (idx < result.starsEarned) haptics.tick()
+            launch { scale.animateTo(1f, HyMotion.bouncy()) }
+            delay(HyMotion.STAGGER_MS.toLong())
+        }
+        haptics.success()
+        val counter = Animatable(0f)
+        counter.animateTo(result.xpEarned.toFloat(), tween(900)) { xpShown = value.toInt() }
+        xpShown = result.xpEarned
+    }
 
     Box(
         modifier = modifier
@@ -89,7 +127,12 @@ fun LessonSummaryScreen(
                 } else {
                     semantic.successContainer
                 },
-                modifier = Modifier.size(84.dp)
+                modifier = Modifier
+                    .size(84.dp)
+                    .graphicsLayer {
+                        scaleX = trophyScale.value
+                        scaleY = trophyScale.value
+                    }
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
@@ -108,7 +151,10 @@ fun LessonSummaryScreen(
             // 3-Star Victory Row
             Row(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.clearAndSetSemantics {
+                    contentDescription = "${result.starsEarned} de 3 estrellas"
+                }
             ) {
                 repeat(3) { idx ->
                     val earned = idx < result.starsEarned
@@ -116,7 +162,14 @@ fun LessonSummaryScreen(
                         imageVector = if (earned) Icons.Filled.Star else Icons.Outlined.StarOutline,
                         contentDescription = null,
                         tint = if (earned) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.size(if (idx == 1) 42.dp else 34.dp)
+                        modifier = Modifier
+                            .size(if (idx == 1) 42.dp else 34.dp)
+                            .graphicsLayer {
+                                val s = starScales[idx].value
+                                scaleX = s
+                                scaleY = s
+                                rotationZ = (1f - s) * -45f
+                            }
                     )
                 }
             }
@@ -164,7 +217,10 @@ fun LessonSummaryScreen(
                             modifier = Modifier.size(16.dp)
                         )
                         Text(
-                            text = "+${result.xpEarned} XP",
+                            text = "+$xpShown XP",
+                            modifier = Modifier.clearAndSetSemantics {
+                                contentDescription = "Ganaste ${result.xpEarned} puntos de experiencia"
+                            },
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.onPrimaryContainer,
                             fontWeight = FontWeight.Bold
@@ -354,5 +410,16 @@ fun LessonSummaryScreen(
                 Text("Volver al mapa")
             }
         }
+
+        // Drawn above the content; a Canvas without pointer input never blocks taps.
+        ConfettiBurst(
+            colors = listOf(
+                MaterialTheme.colorScheme.primary,
+                MaterialTheme.colorScheme.secondary,
+                MaterialTheme.colorScheme.tertiary,
+                semantic.success
+            ),
+            pieceCount = if (result.starsEarned >= 3 || result.lesson.isBossMission) 120 else 70
+        )
     }
 }

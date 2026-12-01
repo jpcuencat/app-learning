@@ -106,6 +106,18 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.ui.images.lessonImageRes
+import com.example.domain.DailyGoalProgress
+import com.example.domain.HabitTracker
+import com.example.domain.StreakState
+import com.example.domain.StreakStatus
+import com.example.ui.components.HyProgressRing
+import com.example.ui.components.HyStatPill
+import com.example.ui.screens.home.LearningPathMap
+import com.example.ui.theme.HySpacing
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import com.example.ui.motion.rememberReducedMotion
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.semantics.Role
@@ -138,13 +150,16 @@ fun HomeScreen(
     onStartBlitz: () -> Unit,
     onPlayPocketPhrase: (String) -> Unit,
     onOpenVoiceComparison: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    celebrateLessonId: String? = null,
+    onCelebrationShown: () -> Unit = {}
 ) {
     var inspectedLessonId by rememberSaveable { mutableStateOf<String?>(null) }
     var showPhraseDeckSheet by rememberSaveable { mutableStateOf(false) }
 
     val levelLessons = remember(lessons, selectedLevel) {
-        lessons.filter { it.level == selectedLevel }
+        // Boss mission closes the route: keep catalog order, but move bosses to the end.
+        lessons.filter { it.level == selectedLevel }.sortedBy { it.isBossMission }
     }
     val playerRank = remember(preferences.totalXp) {
         PlayerRank.fromTotalXp(preferences.totalXp)
@@ -196,6 +211,8 @@ fun HomeScreen(
                     onStartBlitz = onStartBlitz,
                     onOpenPhraseDeck = { showPhraseDeckSheet = true },
                     onOpenVoiceComparison = onOpenVoiceComparison,
+                    celebrateLessonId = celebrateLessonId,
+                    onCelebrationShown = onCelebrationShown,
                     modifier = Modifier.weight(1.1f)
                 )
 
@@ -244,6 +261,8 @@ fun HomeScreen(
                 onStartBlitz = onStartBlitz,
                 onOpenPhraseDeck = { showPhraseDeckSheet = true },
                 onOpenVoiceComparison = onOpenVoiceComparison,
+                celebrateLessonId = celebrateLessonId,
+                onCelebrationShown = onCelebrationShown,
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -363,9 +382,21 @@ private fun MissionMapColumn(
     onStartBlitz: () -> Unit,
     onOpenPhraseDeck: () -> Unit,
     onOpenVoiceComparison: () -> Unit,
+    celebrateLessonId: String?,
+    onCelebrationShown: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val today = SpacedRepetitionScheduler.currentEpochDay()
+    val streak = HabitTracker.streakStatus(preferences.currentStreakDays, preferences.lastPlayEpochDay, today)
+    val dailyGoal = HabitTracker.dailyGoal(preferences.dailyXp, preferences.dailyXpEpochDay, today, preferences.dailyGoalXp)
+    val listState = rememberLazyListState()
+    // After finishing a lesson, bring the path into view so the unlock animation is seen.
+    LaunchedEffect(celebrateLessonId) {
+        if (celebrateLessonId != null) listState.animateScrollToItem(PATH_ITEM_INDEX)
+    }
+
     LazyColumn(
+        state = listState,
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -373,7 +404,8 @@ private fun MissionMapColumn(
         // 1. Player Game HUD Bar (Streak, XP Rank, Voice shortcut)
         item {
             PlayerGameHudHeader(
-                streakDays = preferences.currentStreakDays,
+                streak = streak,
+                dailyGoal = dailyGoal,
                 totalXp = preferences.totalXp,
                 playerRank = playerRank,
                 currentVoiceName = currentVoice.realName.substringBefore(" ·"),
@@ -451,14 +483,15 @@ private fun MissionMapColumn(
             }
         }
 
-        // 4. Interactive Winding City Route Map — ALL stops visible at a glance!
+        // 4. Vertical winding learning path (stops unlock in order)
         item {
-            CityRouteMapCard(
+            LearningPathMap(
                 level = selectedLevel,
                 levelLessons = levelLessons,
                 progressMap = progressMap,
                 activeMissionId = activeMissionId,
-                selectedLessonId = selectedLessonId,
+                celebrateLessonId = celebrateLessonId,
+                onCelebrationShown = onCelebrationShown,
                 onInspectLesson = onInspectLesson
             )
         }
@@ -469,7 +502,8 @@ private fun MissionMapColumn(
 
 @Composable
 private fun PlayerGameHudHeader(
-    streakDays: Int,
+    streak: StreakStatus,
+    dailyGoal: DailyGoalProgress,
     totalXp: Int,
     playerRank: PlayerRank,
     currentVoiceName: String,
@@ -500,30 +534,26 @@ private fun PlayerGameHudHeader(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                // Streak pill
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.secondaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(3.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.LocalFireDepartment,
-                            contentDescription = "Racha diaria",
-                            tint = MaterialTheme.colorScheme.secondary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "${streakDays}d",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onSecondaryContainer,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
+                // Streak pill: explicit days + at-risk state instead of "0d"
+                HyStatPill(
+                    icon = Icons.Filled.LocalFireDepartment,
+                    text = if (streak.state == StreakState.NONE) "0" else "${streak.days}",
+                    containerColor = when (streak.state) {
+                        StreakState.SECURED_TODAY -> MaterialTheme.colorScheme.secondaryContainer
+                        StreakState.AT_RISK -> MaterialTheme.colorScheme.errorContainer
+                        StreakState.NONE -> MaterialTheme.colorScheme.surfaceVariant
+                    },
+                    contentColor = when (streak.state) {
+                        StreakState.AT_RISK -> MaterialTheme.colorScheme.onErrorContainer
+                        else -> MaterialTheme.colorScheme.onSecondaryContainer
+                    },
+                    iconTint = when (streak.state) {
+                        StreakState.NONE -> MaterialTheme.colorScheme.outline
+                        StreakState.AT_RISK -> MaterialTheme.colorScheme.error
+                        StreakState.SECURED_TODAY -> MaterialTheme.colorScheme.secondary
+                    },
+                    spokenLabel = streak.accessibilityEs
+                )
 
                 // XP pill
                 Surface(
@@ -579,6 +609,8 @@ private fun PlayerGameHudHeader(
             }
         }
 
+        DailyGoalRow(streak = streak, goal = dailyGoal)
+
         LinearProgressIndicator(
             progress = { playerRank.progressFraction.coerceAtLeast(0.05f) },
             modifier = Modifier
@@ -588,6 +620,62 @@ private fun PlayerGameHudHeader(
             color = MaterialTheme.colorScheme.primary,
             trackColor = MaterialTheme.colorScheme.primaryContainer
         )
+    }
+}
+
+/** Index of the learning-path item inside the home LazyColumn (HUD, blitz, levels, path). */
+private const val PATH_ITEM_INDEX = 3
+
+/** Daily goal ring + streak message: the daily habit loop at a glance. */
+@Composable
+private fun DailyGoalRow(streak: StreakStatus, goal: DailyGoalProgress) {
+    Surface(
+        shape = MaterialTheme.shapes.medium,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clearAndSetSemantics {
+                contentDescription = "Meta diaria: ${goal.earnedXp} de ${goal.goalXp} XP. " +
+                    (if (goal.isMet) "Meta cumplida. " else "Te faltan ${goal.remainingXp} XP. ") +
+                    streak.accessibilityEs
+            }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = HySpacing.md, vertical = HySpacing.sm),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(HySpacing.md)
+        ) {
+            HyProgressRing(
+                fraction = goal.fraction,
+                color = if (goal.isMet) LocalSemanticColors.current.success else MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.primaryContainer,
+                size = 40.dp
+            ) {
+                Icon(
+                    imageVector = if (goal.isMet) Icons.Filled.CheckCircle else Icons.Filled.AutoAwesome,
+                    contentDescription = null,
+                    tint = if (goal.isMet) LocalSemanticColors.current.success else MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (goal.isMet) "¡Meta de hoy cumplida!" else "Meta de hoy · ${goal.earnedXp}/${goal.goalXp} XP",
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = when (streak.state) {
+                        StreakState.SECURED_TODAY -> "Racha de ${streak.labelEs} · vuelve mañana"
+                        StreakState.AT_RISK -> "Tu racha de ${streak.days} ${if (streak.days == 1) "día" else "días"} se pierde si no practicas hoy"
+                        StreakState.NONE -> if (goal.isMet) "Racha iniciada" else "Completa una misión para empezar tu racha"
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = if (streak.state == StreakState.AT_RISK) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        }
     }
 }
 
@@ -668,377 +756,6 @@ private fun LightningBlitzBannerCard(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CityRouteMapCard(
-    level: CefrLevel,
-    levelLessons: List<Lesson>,
-    progressMap: Map<String, LessonProgressSummary>,
-    activeMissionId: String?,
-    selectedLessonId: String?,
-    onInspectLesson: (Lesson) -> Unit
-) {
-    val totalStarsPossible = levelLessons.size * 3
-    val earnedStars = levelLessons.sumOf { progressMap[it.id]?.starsEarned ?: 0 }
-    val routeColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
-    val completedRouteColor = MaterialTheme.colorScheme.primary
-    val rows = remember(levelLessons) { levelLessons.chunked(2) }
-
-    Card(
-        shape = MaterialTheme.shapes.extraLarge,
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surface
-        ),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-        elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            // Map Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Mapa · ${level.fullBadge}",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        fontWeight = FontWeight.Bold
-                    )
-                    Text(
-                        text = level.descriptionEs,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = MaterialTheme.colorScheme.tertiaryContainer
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.Star,
-                            contentDescription = "Estrellas del nivel",
-                            tint = MaterialTheme.colorScheme.tertiary,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Text(
-                            text = "$earnedStars/$totalStarsPossible",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = MaterialTheme.colorScheme.onTertiaryContainer,
-                            fontWeight = FontWeight.Bold
-                        )
-                    }
-                }
-            }
-
-            // Winding City Route Canvas + Interactive Mission Pins (All stops fit cleanly in 1 view!)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(MaterialTheme.shapes.large)
-                    .background(
-                        Brush.verticalGradient(
-                            colors = listOf(
-                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.28f),
-                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                            )
-                        )
-                    )
-                    .padding(vertical = 18.dp, horizontal = 10.dp)
-            ) {
-                // Connecting winding road behind the mission pins
-                Canvas(modifier = Modifier.matchParentSize()) {
-                    if (rows.isEmpty()) return@Canvas
-                    val rowHeight = size.height / rows.size
-                    val leftX = size.width * 0.25f
-                    val rightX = size.width * 0.75f
-                    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(18f, 14f), 0f)
-
-                    val path = Path()
-                    val points = mutableListOf<Offset>()
-                    rows.forEachIndexed { rowIdx, rowItems ->
-                        val y = rowHeight * rowIdx + rowHeight * 0.42f
-                        val isReversed = rowIdx % 2 == 1
-                        if (rowItems.size == 1) {
-                            points.add(Offset(size.width * 0.5f, y))
-                        } else {
-                            if (!isReversed) {
-                                points.add(Offset(leftX, y))
-                                points.add(Offset(rightX, y))
-                            } else {
-                                points.add(Offset(rightX, y))
-                                points.add(Offset(leftX, y))
-                            }
-                        }
-                    }
-
-                    if (points.size >= 2) {
-                        path.moveTo(points.first().x, points.first().y)
-                        for (i in 1 until points.size) {
-                            val prev = points[i - 1]
-                            val curr = points[i]
-                            if (prev.y == curr.y) {
-                                path.lineTo(curr.x, curr.y)
-                            } else {
-                                val midY = (prev.y + curr.y) / 2f
-                                path.cubicTo(prev.x, midY, curr.x, midY, curr.x, curr.y)
-                            }
-                        }
-
-                        drawPath(
-                            path = path,
-                            color = routeColor,
-                            style = Stroke(width = 10f, cap = StrokeCap.Round, pathEffect = dashEffect)
-                        )
-
-                        // Highlight completed trail segment
-                        val completedStops = levelLessons.count {
-                            (progressMap[it.id]?.practiceCompletedCount ?: 0) > 0
-                        }
-                        if (completedStops >= 1 && points.size >= 2) {
-                            val litPath = Path()
-                            val litEnd = completedStops.coerceAtMost(points.lastIndex)
-                            litPath.moveTo(points.first().x, points.first().y)
-                            for (i in 1..litEnd) {
-                                val prev = points[i - 1]
-                                val curr = points[i]
-                                if (prev.y == curr.y) {
-                                    litPath.lineTo(curr.x, curr.y)
-                                } else {
-                                    val midY = (prev.y + curr.y) / 2f
-                                    litPath.cubicTo(prev.x, midY, curr.x, midY, curr.x, curr.y)
-                                }
-                            }
-                            drawPath(
-                                path = litPath,
-                                color = completedRouteColor,
-                                style = Stroke(width = 8f, cap = StrokeCap.Round)
-                            )
-                        }
-                    }
-                }
-
-                // Mission Stops laid out in winding snake order (Row 0: L->R, Row 1: R->L)
-                Column(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(20.dp)
-                ) {
-                    rows.forEachIndexed { rowIdx, rowItems ->
-                        val isReversed = rowIdx % 2 == 1
-                        val visualRow = if (isReversed && rowItems.size == 2) rowItems.reversed() else rowItems
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceEvenly,
-                            verticalAlignment = Alignment.Top
-                        ) {
-                            visualRow.forEach { lesson ->
-                                MissionNodePin(
-                                    lesson = lesson,
-                                    progress = progressMap[lesson.id],
-                                    isActiveNext = lesson.id == activeMissionId,
-                                    isSelected = lesson.id == selectedLessonId,
-                                    onClick = { onInspectLesson(lesson) },
-                                    modifier = Modifier.weight(1f)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/**
- * Halo behind a map node. The infinite transition only exists for the active node, and the
- * scale is applied in graphicsLayer so the pulse never recomposes the node.
- */
-@Composable
-private fun NodeAura(color: Color, pulsing: Boolean) {
-    val reducedMotion = rememberReducedMotion()
-    val auraModifier = Modifier
-        .size(86.dp)
-        .clip(CircleShape)
-        .background(color.copy(alpha = 0.22f))
-    if (!pulsing || reducedMotion) {
-        Box(modifier = auraModifier)
-        return
-    }
-    val pulseTransition = rememberInfiniteTransition(label = "node_pulse")
-    val pulseScale = pulseTransition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.07f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 1000, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse
-        ),
-        label = "pulse_scale"
-    )
-    Box(
-        modifier = Modifier
-            .graphicsLayer {
-                scaleX = pulseScale.value
-                scaleY = pulseScale.value
-            }
-            .then(auraModifier)
-    )
-}
-
-@Composable
-private fun MissionNodePin(
-    lesson: Lesson,
-    progress: LessonProgressSummary?,
-    isActiveNext: Boolean,
-    isSelected: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val semantic = LocalSemanticColors.current
-    val stars = progress?.starsEarned ?: 0
-    val hasTurnInProgress = (progress?.practiceTurnIndex ?: 0) > 0
-    val reviewDue = SpacedRepetitionScheduler.isReviewDue(progress?.nextReviewEpochDay)
-    val isCompleted = (progress?.practiceCompletedCount ?: 0) > 0
-
-    val ringColor = when {
-        lesson.isBossMission -> MaterialTheme.colorScheme.tertiary
-        isSelected -> MaterialTheme.colorScheme.secondary
-        isCompleted -> semantic.success
-        isActiveNext -> MaterialTheme.colorScheme.primary
-        else -> MaterialTheme.colorScheme.outline
-    }
-
-    val statusChipText = when {
-        hasTurnInProgress -> "Turno ${(progress?.practiceTurnIndex ?: 0) + 1}"
-        reviewDue -> "Repasar hoy"
-        lesson.isBossMission && !isCompleted -> "Imprevisto"
-        isActiveNext -> "¡Jugar!"
-        isCompleted -> "Listo"
-        else -> "${lesson.practice.turns.size} turnos"
-    }
-
-    Column(
-        modifier = modifier
-            .clip(MaterialTheme.shapes.medium)
-            .clickable(role = Role.Button, onClickLabel = "Abrir misión", onClick = onClick)
-            // One focus stop per node with a meaningful spoken state for TalkBack.
-            .semantics(mergeDescendants = true) {
-                stateDescription = "$stars de 3 estrellas · $statusChipText"
-            }
-            .padding(horizontal = 6.dp, vertical = 4.dp)
-            .testTag("lesson_card_${lesson.id}"),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(5.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            // Outer pulsing aura for active mission
-            if (isActiveNext || lesson.isBossMission) {
-                NodeAura(color = ringColor, pulsing = isActiveNext)
-            }
-
-            // Circular scene artwork framed in thick game ring
-            Box(
-                modifier = Modifier
-                    .size(76.dp)
-                    .clip(CircleShape)
-                    .border(width = 3.5.dp, color = ringColor, shape = CircleShape)
-                    .padding(3.dp)
-            ) {
-                Image(
-                    painter = painterResource(id = lessonImageRes(lesson.imageKey)),
-                    contentDescription = lesson.titleEs,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .clip(CircleShape)
-                )
-
-                // Corner icon badge (Boss trophy / Completed check / Play)
-                Surface(
-                    shape = CircleShape,
-                    color = ringColor,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .size(24.dp)
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = when {
-                                lesson.isBossMission -> Icons.Filled.EmojiEvents
-                                isCompleted -> Icons.Filled.CheckCircle
-                                else -> Icons.Filled.PlayArrow
-                            },
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp)
-                        )
-                    }
-                }
-            }
-        }
-
-        // 3 Stars Row
-        Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-            repeat(3) { idx ->
-                val earned = idx < stars
-                Icon(
-                    imageVector = if (earned) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                    contentDescription = null,
-                    tint = if (earned) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.outline,
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-        }
-
-        // Stop Title
-        Text(
-            text = lesson.mapStopLabelEs,
-            style = MaterialTheme.typography.titleSmall,
-            color = MaterialTheme.colorScheme.onSurface,
-            fontWeight = FontWeight.Bold,
-            textAlign = TextAlign.Center,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-
-        // Compact Status Pill
-        Surface(
-            shape = RoundedCornerShape(50),
-            color = when {
-                lesson.isBossMission -> MaterialTheme.colorScheme.tertiaryContainer
-                isActiveNext || hasTurnInProgress -> MaterialTheme.colorScheme.primary
-                reviewDue -> MaterialTheme.colorScheme.secondaryContainer
-                else -> MaterialTheme.colorScheme.surface
-            }
-        ) {
-            Text(
-                text = statusChipText,
-                style = MaterialTheme.typography.labelSmall,
-                color = when {
-                    lesson.isBossMission -> MaterialTheme.colorScheme.onTertiaryContainer
-                    isActiveNext || hasTurnInProgress -> MaterialTheme.colorScheme.onPrimary
-                    reviewDue -> MaterialTheme.colorScheme.onSecondaryContainer
-                    else -> MaterialTheme.colorScheme.onSurfaceVariant
-                },
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 3.dp)
-            )
         }
     }
 }

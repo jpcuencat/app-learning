@@ -13,6 +13,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
@@ -1044,6 +1046,55 @@ private fun TypewriterText(
     )
 }
 
+/**
+ * Session progress: finished turns are filled, the current turn is wider and fills up once
+ * it is passed. Width/color/fill animate with springs; spoken as "Escena x de y".
+ */
+@Composable
+private fun SceneProgressSegments(total: Int, currentIndex: Int, currentPassed: Boolean) {
+    Row(
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.clearAndSetSemantics {
+            contentDescription = "Escena ${currentIndex + 1} de $total"
+        }
+    ) {
+        repeat(total) { idx ->
+            val isCurrent = idx == currentIndex
+            val isDone = idx < currentIndex
+            val width by animateDpAsState(
+                targetValue = if (isCurrent) 28.dp else 10.dp,
+                animationSpec = com.example.ui.theme.HyMotion.bouncy(),
+                label = "segment_width"
+            )
+            val fill by animateFloatAsState(
+                targetValue = when {
+                    isDone -> 1f
+                    isCurrent && currentPassed -> 1f
+                    isCurrent -> 0.35f
+                    else -> 0f
+                },
+                animationSpec = tween(com.example.ui.theme.HyMotion.LONG_MS),
+                label = "segment_fill"
+            )
+            Box(
+                modifier = Modifier
+                    .height(6.dp)
+                    .width(width)
+                    .clip(RoundedCornerShape(3.dp))
+                    .background(Color.White.copy(alpha = 0.3f))
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fill)
+                        .background(if (isDone || (isCurrent && currentPassed)) NycTeal else NycAmber)
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun NycFloatingTopHud(
     session: PracticeSessionState,
@@ -1208,23 +1259,11 @@ private fun NycFloatingTopHud(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                repeat(session.totalTurns) { idx ->
-                    val isCurrent = idx == session.turnIndex
-                    val isDone = idx < session.turnIndex
-                    Box(
-                        modifier = Modifier
-                            .height(6.dp)
-                            .width(if (isCurrent) 24.dp else 10.dp)
-                            .clip(RoundedCornerShape(3.dp))
-                            .background(
-                                when {
-                                    isDone -> NycTeal
-                                    isCurrent -> NycAmber
-                                    else -> Color.White.copy(alpha = 0.34f)
-                                }
-                            )
-                    )
-                }
+                SceneProgressSegments(
+                    total = session.totalTurns,
+                    currentIndex = session.turnIndex,
+                    currentPassed = session.feedback?.outcome == EvaluationOutcome.PASSED
+                )
                 Text(
                     text = "Escena ${session.turnIndex + 1}/${session.totalTurns}",
                     style = MaterialTheme.typography.labelSmall,

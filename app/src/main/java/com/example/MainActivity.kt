@@ -69,6 +69,7 @@ import com.example.ui.screens.BiometricLockOverlay
 import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.LessonSummaryScreen
 import com.example.ui.screens.LightningBlitzScreen
+import com.example.ui.screens.OnboardingScreen
 import com.example.ui.screens.PracticeTurnScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.VoiceComparisonScreen
@@ -115,6 +116,7 @@ class MainActivity : FragmentActivity() {
             val isUnlocked by viewModel.isUnlocked.collectAsStateWithLifecycle()
             val isLockResolved by viewModel.isLockResolved.collectAsStateWithLifecycle()
             val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+            val showOnboarding by viewModel.showOnboarding.collectAsStateWithLifecycle()
 
             LifecycleEventEffect(Lifecycle.Event.ON_STOP) { viewModel.onAppBackgrounded() }
             LifecycleEventEffect(Lifecycle.Event.ON_START) { viewModel.onAppForegrounded() }
@@ -160,6 +162,7 @@ class MainActivity : FragmentActivity() {
                         sessionState?.let { lastSession = it }
 
                         val rootScreen = when {
+                            showOnboarding -> RootScreen.ONBOARDING
                             blitzState != null -> RootScreen.BLITZ
                             sessionState?.completionResult != null -> RootScreen.SUMMARY
                             sessionState != null -> RootScreen.PRACTICE
@@ -185,6 +188,13 @@ class MainActivity : FragmentActivity() {
                         val activeBlitz = lastBlitz
                         val activeSession = lastSession
                         when {
+                            screen == RootScreen.ONBOARDING -> {
+                                OnboardingScreen(
+                                    onFinish = { level, goal -> viewModel.completeOnboarding(level, goal) },
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+
                             screen == RootScreen.BLITZ && activeBlitz != null -> {
                                 LightningBlitzScreen(
                                     state = activeBlitz,
@@ -272,6 +282,7 @@ class MainActivity : FragmentActivity() {
 
 /** Root destinations; [depth] decides the slide direction of the transition. */
 private enum class RootScreen(val depth: Int) {
+    ONBOARDING(-1),
     TABS(0),
     PRACTICE(1),
     BLITZ(1),
@@ -459,6 +470,7 @@ private fun TabContentHost(
     modifier: Modifier = Modifier
 ) {
     val reducedMotion = rememberReducedMotion()
+    val celebrateLessonId by viewModel.pendingPathCelebration.collectAsStateWithLifecycle()
     Column(modifier = modifier) {
     OfflineBanner(visible = !isOnline, pendingSyncCount = pendingSyncCount)
     AnimatedContent(
@@ -490,7 +502,9 @@ private fun TabContentHost(
             onStartBlitz = { viewModel.startBlitzGame() },
             onPlayPocketPhrase = { viewModel.playPocketPhrase(it) },
             onOpenVoiceComparison = onNavigateToVoices,
-            modifier = tabModifier
+            modifier = tabModifier,
+            celebrateLessonId = celebrateLessonId,
+            onCelebrationShown = { viewModel.consumePathCelebration() }
         )
 
         TopDestination.VOICES -> VoiceComparisonScreen(
