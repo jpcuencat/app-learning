@@ -105,6 +105,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.ui.images.lessonImageRes
 import com.example.data.LessonCatalog
 import com.example.data.local.UserPreferences
 import com.example.domain.SpacedRepetitionScheduler
@@ -933,7 +934,7 @@ private fun MissionNodePin(
                     .padding(3.dp)
             ) {
                 Image(
-                    painter = painterResource(id = lesson.imageRes),
+                    painter = painterResource(id = lessonImageRes(lesson.imageKey)),
                     contentDescription = lesson.titleEs,
                     contentScale = ContentScale.Crop,
                     modifier = Modifier
@@ -1049,7 +1050,7 @@ private fun MissionBriefingSheetContent(
                 .clip(MaterialTheme.shapes.large)
         ) {
             Image(
-                painter = painterResource(id = lesson.imageRes),
+                painter = painterResource(id = lessonImageRes(lesson.imageKey)),
                 contentDescription = lesson.titleEs,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()

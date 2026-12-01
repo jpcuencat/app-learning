@@ -1,6 +1,5 @@
 package com.example.data
 
-import com.example.R
 import com.example.model.BlitzRoundItem
 import com.example.model.CefrLevel
 import com.example.model.ConversationTurn
@@ -60,7 +59,7 @@ object LessonCatalog {
             mapStopLabelEs = "SoHo Café",
             practiceSummaryEs = "Pides un café con cortesía, indicas que lo quieres para llevar y preguntas cuánto cuesta.",
             reviewSummaryEs = "En Una cafetería diferente, pides té, indicas que lo vas a tomar en el local y preguntas el total.",
-            imageRes = R.drawable.img_lesson_cafe_1795700719389,
+            imageKey = "img_lesson_cafe_1795700719389",
             rewardPhraseEn = "Could I have a coffee to go, please?",
             rewardPhraseEs = "¿Me podría dar un café para llevar, por favor?",
             practice = ConversationVariant(
@@ -201,7 +200,7 @@ object LessonCatalog {
             mapStopLabelEs = "5th Ave",
             practiceSummaryEs = "Preguntas dónde está la farmacia, pides que repitan la indicación y confirmas dónde girar.",
             reviewSummaryEs = "En Llegar a la estación de metro, preguntas por otro destino y practicas con una ruta distinta.",
-            imageRes = R.drawable.img_nyc_avenue_1795706681354,
+            imageKey = "img_nyc_avenue_1795706681354",
             rewardPhraseEn = "Sorry, could you repeat that, please?",
             rewardPhraseEs = "Disculpa, ¿podrías repetir eso, por favor?",
             practice = ConversationVariant(
@@ -346,7 +345,7 @@ object LessonCatalog {
             mapStopLabelEs = "Midtown Hotel",
             practiceSummaryEs = "Avisas que tienes una reserva, preguntas la hora del desayuno y pides la clave del Wi-Fi.",
             reviewSummaryEs = "En Salida del hotel, entregas la llave, preguntas si pueden guardar tu maleta y pides un taxi.",
-            imageRes = R.drawable.img_lesson_hotel_1795700721728,
+            imageKey = "img_lesson_hotel_1795700721728",
             rewardPhraseEn = "I have a reservation. What time is breakfast?",
             rewardPhraseEs = "Tengo una reserva. ¿A qué hora es el desayuno?",
             practice = ConversationVariant(
@@ -486,7 +485,7 @@ object LessonCatalog {
             isBossMission = true,
             practiceSummaryEs = "Reto sorpresa en hora pico: te dan la bebida equivocada, falla tu tarjeta y buscas un cajero.",
             reviewSummaryEs = "En Segundo imprevisto, resuelves un cambio rápido y confirmas cómo llegar al banco.",
-            imageRes = R.drawable.img_nyc_avenue_1795706681354,
+            imageKey = "img_nyc_avenue_1795706681354",
             rewardPhraseEn = "Excuse me, I ordered coffee, not tea.",
             rewardPhraseEs = "Disculpa, pedí café, no té.",
             practice = ConversationVariant(
@@ -570,7 +569,7 @@ object LessonCatalog {
             mapStopLabelEs = "Brooklyn",
             practiceSummaryEs = "Pides una mesa para dos, preguntas por opciones vegetarianas y pides la cuenta.",
             reviewSummaryEs = "En Cambio en el pedido, aclaras un detalle del plato, pides agua y confirmas pago con tarjeta.",
-            imageRes = R.drawable.img_lesson_cafe_1795700719389,
+            imageKey = "img_lesson_cafe_1795700719389",
             rewardPhraseEn = "Do you have any vegetarian options?",
             rewardPhraseEs = "¿Tienen opciones vegetarianas?",
             practice = ConversationVariant(
@@ -709,7 +708,7 @@ object LessonCatalog {
             isBossMission = true,
             practiceSummaryEs = "Reto sorpresa: el restaurante está lleno y tu obra en Broadway empieza en 40 minutos.",
             reviewSummaryEs = "En Revancha en el bistró, negocias sentarte en la barra y pides algo rápido.",
-            imageRes = R.drawable.img_nyc_avenue_1795706681354,
+            imageKey = "img_nyc_avenue_1795706681354",
             rewardPhraseEn = "How long is the wait? We're in a bit of a hurry.",
             rewardPhraseEs = "¿Cuánto es la espera? Llevamos un poco de prisa.",
             practice = ConversationVariant(
@@ -791,7 +790,7 @@ object LessonCatalog {
             mapStopLabelEs = "Bryant Park",
             practiceSummaryEs = "Explicas que no podrás asistir, propones un nuevo horario y pides confirmación.",
             reviewSummaryEs = "En Ajustar una reunión, solicitas mover una videollamada y acuerdas una nueva fecha.",
-            imageRes = R.drawable.img_lesson_hotel_1795700721728,
+            imageKey = "img_lesson_hotel_1795700721728",
             rewardPhraseEn = "Would tomorrow afternoon work for you?",
             rewardPhraseEs = "¿Te vendría bien mañana por la tarde?",
             practice = ConversationVariant(
@@ -929,7 +928,7 @@ object LessonCatalog {
             isBossMission = true,
             practiceSummaryEs = "Reto sorpresa: tu vuelo hacia JFK se retrasó y debes proponer una videollamada al cliente.",
             reviewSummaryEs = "En Plan B en el aeropuerto, confirmas el enlace de la llamada y agradeces la flexibilidad.",
-            imageRes = R.drawable.img_nyc_avenue_1795706681354,
+            imageKey = "img_nyc_avenue_1795706681354",
             rewardPhraseEn = "My flight was delayed. Could we switch to a video call?",
             rewardPhraseEs = "Mi vuelo se retrasó. ¿Podemos cambiar a una videollamada?",
             practice = ConversationVariant(

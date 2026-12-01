@@ -131,10 +131,15 @@ data class VoiceComparisonState(
 
 class HablaYaViewModel(application: Application) : AndroidViewModel(application) {
 
+    private val preferencesStore = UserPreferencesStore(application)
     private val repository = HablaYaRepository(
         progressDao = AppDatabase.getInstance(application).lessonProgressDao(),
-        preferencesStore = UserPreferencesStore(application),
-        remoteSyncPort = com.example.data.remote.PostgresSyncPort()
+        preferencesStore = preferencesStore,
+        remoteSyncPort = com.example.data.remote.PostgresSyncPort(
+            baseUrl = com.example.BuildConfig.SYNC_BASE_URL,
+            apiKey = com.example.BuildConfig.SYNC_API_KEY,
+            userIdProvider = { preferencesStore.getOrCreateInstallId() }
+        )
     )
     private val aiTutor: OnlineTutorService = GeminiTutorService()
     private val voiceCoach = VoiceCoachController(application)

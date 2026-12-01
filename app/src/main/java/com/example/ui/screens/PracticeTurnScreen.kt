@@ -110,6 +110,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import com.example.ui.images.lessonImageRes
 import com.example.model.EvaluationOutcome
 import com.example.model.EvaluationSource
 import com.example.model.InputMode
@@ -322,7 +323,7 @@ fun PracticeTurnScreen(
     ) {
         // LAYER 0: Living Full-Screen NYC World (animated photo parallax + steam/cabs/skyline VFX)
         NycFullScreenBackdrop(
-            imageRes = session.lesson.imageRes,
+            imageRes = lessonImageRes(session.lesson.imageKey),
             theme = nycSpec.theme,
             cameraPanOffsetPx = cameraPanPx
         )

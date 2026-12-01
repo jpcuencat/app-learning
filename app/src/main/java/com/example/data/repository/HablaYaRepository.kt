@@ -22,7 +22,6 @@ interface RemoteSyncPort {
     /** Sends a progress snapshot. Returns true only when the server acknowledged it. */
     suspend fun pushProgress(progress: LessonProgressSummary): Boolean
     suspend fun getCatalog(): com.example.data.remote.CatalogResponse?
-    suspend fun seedCatalog(catalog: com.example.data.remote.CatalogResponse)
 }
 
 class LocalFirstSyncPort : RemoteSyncPort {
@@ -30,7 +29,6 @@ class LocalFirstSyncPort : RemoteSyncPort {
     // Nothing to sync against: report failure so rows stay pending until a real port exists.
     override suspend fun pushProgress(progress: LessonProgressSummary): Boolean = false
     override suspend fun getCatalog(): com.example.data.remote.CatalogResponse? = null
-    override suspend fun seedCatalog(catalog: com.example.data.remote.CatalogResponse) = Unit
 }
 
 data class CompletionResult(
@@ -65,18 +63,14 @@ class HablaYaRepository(
         )
     )
 
+    /**
+     * Uses the server catalog when available; otherwise keeps the bundled one. The app never
+     * writes the catalog: the backend seeds itself from backend/seed/catalog.json.
+     */
     suspend fun refreshCatalog() {
         val remoteCatalog = remoteSyncPort.getCatalog()
         if (remoteCatalog != null && remoteCatalog.lessons.isNotEmpty()) {
             catalogFlow.value = remoteCatalog
-        } else {
-            val initial = com.example.data.remote.CatalogResponse(
-                lessons = com.example.data.LessonCatalog.initialLessons,
-                voices = com.example.data.LessonCatalog.initialVoiceProfiles,
-                phrases = com.example.data.LessonCatalog.initialPocketPhraseCards
-            )
-            remoteSyncPort.seedCatalog(initial)
-            catalogFlow.value = initial
         }
     }
 

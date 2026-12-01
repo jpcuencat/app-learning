@@ -1,6 +1,5 @@
 package com.example.model
 
-import androidx.annotation.DrawableRes
 import java.util.Locale
 
 enum class CefrLevel(
@@ -127,7 +126,8 @@ data class Lesson(
     val isBossMission: Boolean = false,
     val practiceSummaryEs: String,
     val reviewSummaryEs: String,
-    @DrawableRes val imageRes: Int,
+    /** Stable image identifier (drawable name). Resolved on-device via LessonImages. */
+    val imageKey: String,
     val practice: ConversationVariant,
     val review: ConversationVariant,
     val rewardPhraseEn: String,

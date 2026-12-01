@@ -65,7 +65,6 @@ private class FakeSyncPort(var online: Boolean) : RemoteSyncPort {
         return online
     }
     override suspend fun getCatalog(): CatalogResponse? = null
-    override suspend fun seedCatalog(catalog: CatalogResponse) = Unit
 }
 
 @RunWith(RobolectricTestRunner::class)

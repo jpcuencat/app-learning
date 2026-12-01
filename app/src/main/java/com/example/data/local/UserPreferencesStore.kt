@@ -13,7 +13,9 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.example.data.LessonCatalog
 import com.example.model.ThemeMode
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.userPrefsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "hablaya_preferences"
@@ -49,6 +51,20 @@ class UserPreferencesStore(private val context: Context) {
         val LAST_PLAY_EPOCH_DAY = longPreferencesKey("last_play_epoch_day")
         val BLITZ_BEST_SCORE = intPreferencesKey("blitz_best_score")
         val UNLOCKED_PHRASE_IDS = stringSetPreferencesKey("unlocked_phrase_ids")
+        val INSTALL_ID = stringPreferencesKey("install_id")
+    }
+
+    /**
+     * Anonymous per-install identifier used to scope progress on the sync backend.
+     * Generated once and persisted; replace with the Firebase Auth uid once sign-in exists.
+     */
+    suspend fun getOrCreateInstallId(): String {
+        context.userPrefsDataStore.data.first()[Keys.INSTALL_ID]?.let { return it }
+        var id = ""
+        context.userPrefsDataStore.edit { prefs ->
+            id = prefs[Keys.INSTALL_ID] ?: UUID.randomUUID().toString().also { prefs[Keys.INSTALL_ID] = it }
+        }
+        return id
     }
 
     val preferencesFlow: Flow<UserPreferences> = context.userPrefsDataStore.data.map { prefs ->

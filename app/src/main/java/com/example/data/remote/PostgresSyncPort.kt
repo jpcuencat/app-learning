@@ -3,90 +3,81 @@ package com.example.data.remote
 import android.util.Log
 import com.example.data.repository.RemoteSyncPort
 import com.example.model.LessonProgressSummary
-import com.squareup.moshi.Moshi
-import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.moshi.MoshiConverterFactory
+import java.util.concurrent.TimeUnit
 
-class PostgresSyncPort : RemoteSyncPort {
+/**
+ * Talks to the local FastAPI backend (backend/).
+ *
+ * @param baseUrl from BuildConfig.SYNC_BASE_URL (root .env); 10.0.2.2 is the emulator's host alias.
+ * @param apiKey shared secret from BuildConfig.SYNC_API_KEY; must match backend API_KEY.
+ * @param userIdProvider per-install UUID that scopes progress on the server.
+ */
+class PostgresSyncPort(
+    baseUrl: String,
+    private val apiKey: String,
+    private val userIdProvider: suspend () -> String
+) : RemoteSyncPort {
 
-    override val isRemoteConnected: Boolean = true
+    override val isRemoteConnected: Boolean = apiKey.isNotBlank()
 
     // Short timeouts: sync is best-effort and retried, it must never stall the UI flow.
-    private val httpClient = okhttp3.OkHttpClient.Builder()
-        .connectTimeout(5, java.util.concurrent.TimeUnit.SECONDS)
-        .readTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
-        .writeTimeout(10, java.util.concurrent.TimeUnit.SECONDS)
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(10, TimeUnit.SECONDS)
+        .writeTimeout(10, TimeUnit.SECONDS)
         .build()
 
-    // Note: 10.0.2.2 is the default alias for the host loopback interface in the Android emulator
-    private val retrofit = Retrofit.Builder()
-        .baseUrl("http://10.0.2.2:8050/")
+    private val api: SyncApiService = Retrofit.Builder()
+        .baseUrl(baseUrl)
         .client(httpClient)
-        .addConverterFactory(
-            MoshiConverterFactory.create(
-                Moshi.Builder()
-                    .add(com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory())
-                    .add(java.util.Locale::class.java, object : com.squareup.moshi.JsonAdapter<java.util.Locale>() {
-                        @com.squareup.moshi.FromJson
-                        override fun fromJson(reader: com.squareup.moshi.JsonReader): java.util.Locale? {
-                            if (reader.peek() == com.squareup.moshi.JsonReader.Token.NULL) return reader.nextNull()
-                            return java.util.Locale.forLanguageTag(reader.nextString())
-                        }
-                        @com.squareup.moshi.ToJson
-                        override fun toJson(writer: com.squareup.moshi.JsonWriter, value: java.util.Locale?) {
-                            if (value == null) writer.nullValue()
-                            else writer.value(value.toLanguageTag())
-                        }
-                    })
-                    .build()
-            )
-        )
+        .addConverterFactory(MoshiConverterFactory.create(CatalogJson.moshi))
         .build()
-
-    private val api = retrofit.create(SyncApiService::class.java)
+        .create(SyncApiService::class.java)
 
     override suspend fun pushProgress(progress: LessonProgressSummary): Boolean {
+        if (!isRemoteConnected) return false
         return withContext(Dispatchers.IO) {
             try {
-                val response = api.syncProgress(progress.toSyncRequest())
+                val response = api.syncProgress(apiKey, userIdProvider(), progress.toSyncRequest())
                 if (!response.isSuccessful) {
-                    Log.e("PostgresSyncPort", "Failed to sync: ${response.code()}")
+                    Log.e(TAG, "Failed to sync: ${response.code()}")
                 }
                 response.isSuccessful
-            } catch (e: kotlinx.coroutines.CancellationException) {
+            } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                Log.w("PostgresSyncPort", "Sync deferred, backend unreachable: ${e.message}")
+                Log.w(TAG, "Sync deferred, backend unreachable: ${e.message}")
                 false
             }
         }
     }
 
     override suspend fun getCatalog(): CatalogResponse? {
+        if (!isRemoteConnected) return null
         return withContext(Dispatchers.IO) {
             try {
-                val response = api.getCatalog()
+                val response = api.getCatalog(apiKey, userIdProvider())
+                if (!response.isSuccessful) {
+                    Log.e(TAG, "Catalog request failed: ${response.code()}")
+                }
                 if (response.isSuccessful) response.body() else null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Log.e("PostgresSyncPort", "Error fetching catalog from Postgres", e)
+                // Includes JSON shape mismatches (e.g. outdated catalog); the bundled one is used.
+                Log.w(TAG, "Using bundled catalog, remote unavailable: ${e.message}")
                 null
             }
         }
     }
 
-    override suspend fun seedCatalog(catalog: CatalogResponse) {
-        withContext(Dispatchers.IO) {
-            try {
-                val response = api.seedCatalog(catalog)
-                if (!response.isSuccessful) {
-                    Log.e("PostgresSyncPort", "Failed to seed catalog: ${response.code()}")
-                }
-            } catch (e: Exception) {
-                Log.e("PostgresSyncPort", "Error seeding catalog to Postgres", e)
-            }
-        }
+    private companion object {
+        const val TAG = "PostgresSyncPort"
     }
 }

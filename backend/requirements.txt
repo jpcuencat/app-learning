@@ -1,5 +1,5 @@
-fastapi
-uvicorn
-asyncpg
-sqlalchemy
-pydantic
+fastapi==0.162.5
+uvicorn==0.54.0
+asyncpg==0.32.0
+SQLAlchemy==2.0.58
+pydantic==2.14.4

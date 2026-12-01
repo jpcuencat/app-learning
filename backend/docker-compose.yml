@@ -1,24 +1,40 @@
-version: '3.8'
+# Secrets come from backend/.env (git-ignored). Copy .env.example to .env and set values.
 services:
   db:
     image: postgres:15
+    restart: unless-stopped
     environment:
-      POSTGRES_USER: habla_user
-      POSTGRES_PASSWORD: habla_password
-      POSTGRES_DB: habla_db
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB}
+    # Bound to localhost only (for pgAdmin/psql on this PC); not reachable from the network.
     ports:
-      - "5450:5432"
+      - "127.0.0.1:5450:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
 
   api:
     build: .
+    restart: unless-stopped
     ports:
       - "8050:8000"
     environment:
-      - DATABASE_URL=postgresql+asyncpg://habla_user:habla_password@db:5432/habla_db
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER}:${POSTGRES_PASSWORD}@db:5432/${POSTGRES_DB}
+      API_KEY: ${API_KEY}
+      SQL_ECHO: ${SQL_ECHO:-false}
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
 
 volumes:
   pgdata:
